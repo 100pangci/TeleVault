@@ -1,29 +1,36 @@
 # Acceptance / 验收
 
-Use a disposable group and credentials. Only the operator mounts and unmounts volumes. Do not disconnect a production disk to test failure handling. Live checks below are not evidence of a test run.
+Use disposable directories and permitted test media. This checklist describes **how to test**, not what has passed. Never unplug a production disk to simulate a failure. / 使用独立测试目录和授权媒体。以下是执行步骤，不代表已通过，勿在生产盘上模拟故障。
 
-请使用独立测试卷和授权测试媒体。下列脚本不代为解锁、卸载或破坏磁盘。不能把检查步骤本身当成通过记录。
+## Automated checks / 自动化检查
 
-| Command | Scope / 范围 |
-| --- | --- |
-| `(cd web && npm ci && npm run build)` | Compile the embedded Vue bundle. `go test` and `go build` use `web/dist`; the repository only commits `web/dist/placeholder`. 构建嵌入资源。 |
-| `go test ./...` | Platform tests. Linux additionally runs the local agent, restricted socket and an artificial download subprocess. 普通测试不登录 Telegram。 |
-| `TDL_TEST_BINARY=/absolute/path/to/tdl go test -count=1 -run TestOfficialCLI ./internal/vault` | Pinned executable version, help and mutually exclusive flags only. 不执行下载。 |
-| `bash scripts/ci-webapi.sh` | Linux Docker, throwaway WebAPI with synthetic local subscription and no public networking. 不指向已有节点库。 |
-| `podman run --rm -d --network none -p 127.0.0.1:18080:8080 televault:dev` | Zero-config startup: the web interface answers without a config file or proxy. 检查 `/api/session` 返回 `Create:true`。 |
-| `bash tests/smoke/live.sh` | Installed Podman service, rootless and SELinux checks, internal network, web endpoint, WebAPI, Telegram over SOCKS, agent response. |
-| `bash tests/smoke/live.sh forward` | Owner submits a permitted >20 MiB document; enter job ID. Checks that a large file and receipt are recorded. 需登录真实账号。 |
-| `bash tests/smoke/rotation.sh` | Operator supplies numbered volumes and documents; waits for old-volume refusal, successful retry, checks final digest, then requires refusal after the next volume appears. |
+```sh
+(cd web && npm ci && npm run build && npx playwright install chromium && npm test)
+go mod verify
+go vet ./...
+go test -count=1 ./...
+# Linux runners with a C compiler:
+go test -race -count=1 ./...
+bash tests/archive-linux.sh
+bash scripts/ci-webapi.sh
+docker build -f Containerfile -t televault:check .
+bash tests/smoke/container.sh televault:check
+# Disposable Docker host, no existing TeleVault resources:
+bash tests/smoke/compose.sh all
+# Rootless Podman with a shared parent and permission to mount a test tmpfs:
+docker save televault:check | podman load
+bash tests/smoke/podman.sh televault:check
+```
 
-## Recovery / 恢复
+- Playwright drives administrator creation, the queue, code/QR login prompts, mobile layouts, translations, proxy response filtering and archive decisions. Storage tests seed SQLite and replace the probe, not the action handler. 浏览器测试使用真实管理接口与数据库，不连接真实 Telegram。
+- The Go suite includes migration, persisted refusal and approval, stale mount and manifest checks, insufficient space, owner-only callbacks, and on Linux the direct archive engine and an artificial download subprocess. 普通测试不需要账号。
+- `tests/archive-linux.sh` compiles a test-only image without a shell or external route. It uses a real tmpfs and a loopback Bot endpoint, checks that no target file exists before confirmation, then verifies a two-file commit and cleanup. An additional copy-time detach test runs in a private `unshare` namespace where allowed. A printed `SKIP` is not a pass. 测试不要求业务容器具有任何挂载权限。
+- `TDL_TEST_BINARY=/absolute/path/to/tdl go test -count=1 -run TestOfficialCLI ./internal/vault` checks the [tdl 0.20.4](https://github.com/iyear/tdl/tree/v0.20.4) CLI contract. `scripts/ci-webapi.sh` checks [v2rayN WebAPI 8.0.5](https://github.com/2dust/v2rayN) with a synthetic subscription. Neither is a live Telegram download.
+- Build both Linux platforms using Buildx and check the published manifest before release. Validate the [deployment examples](deployment.md) on a fresh machine, without existing volumes, configuration or external executables. 发布前核对两个架构的清单和镜像内许可证、对应源码与可执行文件。
 
-1. Submit an album and a bounded history job; cancel the confirmation once, then confirm a fresh submission. Check the expected names, sizes and digests against known test files. 验证 `/pause`、`/resume`、`/cancel`；取消不删除文件。
-2. In an isolated test deployment, stop the proxy service during transfer. Ensure the download stops and `podman exec televault /usr/bin/televault health` fails. Verify the app has no second network or host route. Start the proxy, wait for the probe, and confirm completed files are reused. 代理中断期间 Bot 也应离线。
-3. Restart `televault.service` during transfer and again after staging. Verify no login prompt and only one valid receipt per file. Compare the archived SHA-256 with the test input. 模拟回执落库前后崩溃需在可抛弃的环境中操作。
-4. Test read-only or nearly full test destinations and an unexpected mount replacement. Confirm originals survive, no fallback path receives files, and the task is never marked complete prematurely. 生产挂载不可用于故障注入。
+## Live checks / 实机验收
 
-## Upstream contracts / 上游契约
-
-- [tdl v0.20.4](https://github.com/iyear/tdl/tree/v0.20.4): `cmd/{root,chat,dl,login}.go`, `pkg/kv/bolt.go`, `app/chat/export.go`, `pkg/tmessage/files.go`, `app/dl/{dl,iter,progress}.go`. The `--continue` key hashes dialog/message IDs and stores finished logical positions. `os.Create` recreates partial output. Never use a shared output directory to infer completion.
-- [v2rayN WebAPI 8.0.5](https://github.com/2dust/v2rayN/tree/8.0.5/v2rayN/v2rayN.WebAPI): verify login, profile and subscription response shapes on upgrade. WebAPI health alone does not establish Telegram reachability.
-- Recheck [VeraCrypt CLI output](https://github.com/veracrypt/VeraCrypt/blob/master/src/Main/UserInterface.cpp) and kernel mount evidence on the target distribution before production use.
+1. Run `bash tests/smoke/live.sh` against the rootless Podman installation with SELinux enforcing. Verify the only application network is internal. Stop the proxy in a disposable deployment: Bot and downloads must go offline, without a direct fallback. Restore the proxy and verify the queue resumes. 验证代理中断时不会直连。
+2. Mount a disposable disk under the propagated parent **after** container startup. Compare `findmnt` with the WebUI. Choose `mount_confirm`, stage a file, decline, restart and verify no duplicate prompt. Retry explicitly, unmount and remount, then exercise the old button; it must not write. Confirm only the fresh prompt. 在宿主机和容器分别核对设备、文件系统及可用空间。
+3. Try a read-only or nearly full destination, and a mismatched baseline. Verify the underlying directory stays empty, staging survives, and no completion receipt is issued. Inspect the SHA-256 of archived files and check restart recovery with both pending and completed tasks. 核对 SQLite 中的回执与文件摘要。
+4. With a signed-in owner and `sqlite3` installed, run `bash tests/smoke/live.sh forward` and follow the prompt for a permitted document over 20 MiB. Test an album, a bounded history job, pause/resume and cancellation. 不提交会话、令牌、下载记录或测试媒体。

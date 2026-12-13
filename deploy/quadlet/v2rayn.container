@@ -2,8 +2,11 @@
 Description=v2rayN WebAPI for TeleVault
 
 [Container]
-Image=localhost/televault-v2rayn:8.0.5
-Pull=never
+# Published independent proxy image. For a local build, replace this with
+# localhost/televault-v2rayn:8.0.5 and set Pull=never.
+Image=ghcr.io/100pangci/televault-v2rayn:8.0.5
+Pull=missing
+AutoUpdate=registry
 ContainerName=v2rayn
 Network=vault-out.network
 Network=vault.network

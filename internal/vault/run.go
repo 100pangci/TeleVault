@@ -12,7 +12,6 @@ import (
 	"strings"
 	"sync"
 	"televault/internal/proxy"
-	"televault/internal/storage"
 	"time"
 )
 
@@ -27,14 +26,6 @@ func (c Config) Run(ctx context.Context, args []string) error {
 	}
 	if args[0] == "check" {
 		fmt.Println("configuration valid")
-		return nil
-	}
-	if args[0] == "storage" {
-		v, e := storage.Call(ctx, c.Socket, storage.Request{Backend: c.Backend})
-		if e != nil {
-			return errors.New("agent unavailable")
-		}
-		fmt.Println(v)
 		return nil
 	}
 	v, e := c.Version(ctx)

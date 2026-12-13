@@ -2,12 +2,11 @@ package vault
 
 import (
 	"context"
-	"fmt"
+
 	"os"
 	"path/filepath"
 	"televault/internal/storage"
 	"testing"
-	"time"
 )
 
 // A deterministic child process exercises command execution and recovery without an account.
@@ -15,8 +14,8 @@ import (
 func TestPipeline(t *testing.T) {
 	root := t.TempDir()
 	dir := func(n string) string { p := filepath.Join(root, n); must(t, os.Mkdir(p, 0700)); return p }
-	stage, data, dest, state, sockDir := dir("stage"), dir("data"), dir("archive"), dir("state"), dir("run")
-	c := Config{Data: data, Stage: stage, Socket: filepath.Join(sockDir, "a"), TDL: filepath.Join(root, "fixture"), Namespace: "test", Socks: "socks5://127.0.0.1:1", MaxBytes: 1 << 20, Limit: 1, Threads: 1}
+	stage, data, dest := dir("stage"), dir("data"), dir("archive")
+	c := Config{Data: data, Stage: stage, TDL: filepath.Join(root, "fixture"), Namespace: "test", Socks: "socks5://127.0.0.1:1", MaxBytes: 1 << 20, Limit: 1, Threads: 1}
 	must(t, os.WriteFile(c.TDL, []byte(`#!/bin/sh
 set -eu
 [ "$1" = --ns ] && [ "$2" = test ] && [ "$5" = --proxy ] && [ "$6" = socks5://127.0.0.1:1 ] || exit 3
@@ -29,30 +28,7 @@ while [ $# -gt 0 ]; do
 done
 exit 4
 `), 0700))
-	cfg, e := storage.ParseConfig([]byte(fmt.Sprintf("staging = %q\nstate_dir = %q\n[[backends]]\nid = \"media\"\nkind = \"local\"\nmount_point = %q\nsubdirectory = \"files\"\n", stage, state, dest)))
-	must(t, e)
-	agent, e := storage.OpenAgent(cfg)
-	must(t, e)
-	defer agent.Close()
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	done := make(chan error, 1)
-	go func() { done <- agent.Serve(ctx, c.Socket) }()
-	defer func() {
-		cancel()
-		select {
-		case <-done:
-		case <-time.After(5 * time.Second):
-			t.Error("agent shutdown timed out")
-		}
-	}()
-	for range 200 {
-		if _, e = os.Stat(c.Socket); e == nil {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	must(t, e)
+	ctx := context.Background()
 	q, e := openDB(filepath.Join(data, "queue.db"))
 	must(t, e)
 	defer q.Close()
@@ -66,6 +42,12 @@ exit 4
 	must(t, s.process(ctx, j))
 	j, e = q.claim(true)
 	must(t, e)
+	r := storage.Request{Task: j.ID, Name: "123_9_test.txt", Backend: "media"}
+	must(t, q.QueryRow("SELECT name,sha,size FROM files WHERE job=?", j.ID).Scan(&r.Name, &r.SHA256, &r.Size))
+	target := storage.Target{Name: "media", Path: dest, Strategy: "direct"}
+	st, e := storage.Probe(target)
+	must(t, e)
+	must(t, s.writeFile(ctx, target, st.Identity, r, nil))
 	must(t, s.archive(ctx, j))
 	must(t, s.cleanup())
 	j, e = q.get(j.ID)

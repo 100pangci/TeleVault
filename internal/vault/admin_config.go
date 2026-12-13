@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// Only these application settings are writable over HTTP. Executables, sockets,
+// Only these application settings are writable over HTTP. Executables,
 // session locations and the set of stage mounts belong to the deployment.
 type settings struct {
 	Revision                      uint64
@@ -30,13 +30,13 @@ type versions struct {
 func defaults(path string) Config {
 	c, err := Load(path)
 	if err != nil {
-		c = Config{Data: "/data", Stage: "/staging", Socket: "/run/televault/agent.sock", Backend: "media", TDL: "/opt/tdl/tdl", Namespace: "vault", Socks: "socks5://v2rayn:10808", WebAPI: "http://v2rayn:5080", BotSecret: "/run/secrets/bot", APISecret: "/run/secrets/webapi", Threads: 4, Limit: 2, MaxBytes: 50 << 30, ReserveBytes: 5 << 30}
+		c = Config{Data: "/data", Stage: "/staging", Backend: "media", TDL: "/opt/tdl/tdl", Namespace: "vault", Socks: "socks5://v2rayn:10808", WebAPI: "http://v2rayn:5080", BotSecret: "/run/secrets/bot", APISecret: "/run/secrets/webapi", Threads: 4, Limit: 2, MaxBytes: 50 << 30, ReserveBytes: 5 << 30}
 	}
 	if dir := os.Getenv("TV_DATA"); dir != "" {
 		c.Data = dir
 	}
 	if vol := filepath.VolumeName(c.Data); vol != "" {
-		for _, p := range []*string{&c.Stage, &c.Socket, &c.TDL, &c.BotSecret, &c.APISecret} {
+		for _, p := range []*string{&c.Stage, &c.TDL, &c.BotSecret, &c.APISecret} {
 			if !filepath.IsAbs(*p) {
 				*p = filepath.FromSlash(vol + *p)
 			}

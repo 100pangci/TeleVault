@@ -18,7 +18,7 @@ func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
 	path := flag.String("config", "/etc/televault/config.toml", "application config")
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "televault [-config PATH] serve|check|health|version|login code|login qr|nodes|switch ID|subscribe FILE|storage")
+		fmt.Fprintln(os.Stderr, "televault [-config PATH] serve|check|health|version|login code|login qr|nodes|switch ID|subscribe FILE")
 		flag.PrintDefaults()
 	}
 	flag.Parse()

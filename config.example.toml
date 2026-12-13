@@ -11,7 +11,6 @@ Users = []
 # Container paths. Override the data directory with TV_DATA when needed.
 Data = "/data"
 Stage = "/staging"
-Socket = "/run/televault/agent.sock"
 Backend = "media"
 TDL = "/opt/tdl/tdl"
 

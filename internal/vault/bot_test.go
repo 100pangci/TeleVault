@@ -72,7 +72,7 @@ Users=[7]
 Data="%[1]s/data"
 Stage="%[1]s/stage"
 TDL="%[1]s/tdl"
-Socket="%[1]s/agent.sock"
+Socket="ignored-legacy-setting"
 BotSecret="%[1]s/one"
 APISecret="%[1]s/two"
 Backend="media"
@@ -83,7 +83,7 @@ Limit=2
 Threads=4
 MaxBytes=1024`, root)
 	path := filepath.Join(root, "app.toml")
-	for _, pathName := range []string{"data", "stage", "tdl", "agent.sock", "one", "two"} {
+	for _, pathName := range []string{"data", "stage", "tdl", "one", "two"} {
 		full := root + "/" + pathName
 		text = strings.ReplaceAll(text, `"`+full+`"`, `'`+filepath.FromSlash(full)+`'`)
 	}

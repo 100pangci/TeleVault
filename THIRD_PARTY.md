@@ -1,39 +1,27 @@
 # Third-Party Notices
 
 TeleVault itself is licensed under the Mozilla Public License 2.0; see
-[LICENSE](LICENSE). This file records the third-party components used by the
-Go program and the components that are deployed next to it but are not part of
-the TeleVault container image.
+[LICENSE](LICENSE). This file records the third-party components distributed
+in the TeleVault container image, the components distributed in the separate
+v2rayN container image, and the build-only tooling that is not shipped.
 
-License facts below were verified on 2026-12-13 against the module source in
-the Go module cache (`go mod download` for the current `go.mod`) and against
-the following upstream source trees:
+The pins below correspond to `go.mod`, official binary releases and the
+following source trees. Tagged releases also attach `tdl-source.tar.gz` and
+`v2rayn-source.tar.gz` with hashes in `SHA256SUMS`:
 
 - tdl v0.20.4: <https://github.com/iyear/tdl/tree/v0.20.4>
-- v2rayN 8.0.5 (including `v2rayN.WebAPI`):
-  <https://github.com/2dust/v2rayN>
+- v2rayN 8.0.5 at revision `c564ea0a83ef83833766a1245f1ea771342332bf`:
+  <https://github.com/2dust/v2rayN/tree/c564ea0a83ef83833766a1245f1ea771342332bf>
 
-## Embedded WebUI
+## What each image contains
 
-The Vue 3 runtime and Lucide icons are bundled with the application. Vite
-collects their license texts in `web/dist/licenses.md` during the frontend
-build. The embedded server exposes that file at `/licenses.md`.
+| Image | Contents | License artifacts |
+| --- | --- | --- |
+| `televault` (main) | Statically linked Go executable, embedded Vue web interface, official tdl release binary | `/licenses/LICENSE`, `/licenses/THIRD_PARTY.md`, `/licenses/SOURCE`, `/licenses/go/`, `/licenses/webui/licenses.md`, `/licenses/tdl/LICENSE`, `/licenses/tdl/SOURCE` |
+| `televault-v2rayn` | Official upstream v2rayN WebAPI release bundle and a small entrypoint | `/licenses/v2rayn/LICENSE`, `/licenses/v2rayn/SOURCE`; Debian license texts remain under `/usr/share/common-licenses` |
 
-## Scope and license collection
-
-The TeleVault OCI image ships the statically linked Go executable.
-During the image build, `scripts/notices.sh OUTPUT_DIR` copies the license and
-notice files of every Go module required by `go.mod` into `OUTPUT_DIR`; the
-Containerfile installs that directory at `/licenses/go`. The script reads the
-module list from `go mod download -json` and parses it with a short Go helper,
-so Python and jq are not required. It must be run from the repository root and
-expects an empty output directory. It also records the Go runtime license from
-`GOROOT`.
-
-The `tdl` executable and `v2rayN.WebAPI` are **not** included in the TeleVault
-image. They are installed and run separately, so their license texts are not
-copied into the image by `scripts/notices.sh`. Their license terms are recorded
-below for operators and redistributors.
+The main image does not contain v2rayN. The v2rayN image does not contain
+TeleVault. Either image can be deployed without building on the host.
 
 ## Go runtime
 
@@ -63,54 +51,99 @@ All modules and versions below are the ones required by the current `go.mod`.
 License texts are installed under `/licenses/go/<module>@<version>/`.
 `/licenses/go/MODULES.txt` maps each module and version to its collected
 license files; `/licenses/go/go-runtime/` holds the Go runtime notices.
-TeleVault's own `LICENSE` and this file are installed directly under
-`/licenses/`.
 
-## Components deployed separately (not in the TeleVault image)
+## Embedded web interface
 
-### tdl 0.20.4
+The runtime image contains the built Vue bundle, not `node_modules`.
+
+| Component | Version | License | Use |
+| --- | --- | --- | --- |
+| Vue | 3.5.47 | MIT | Web interface runtime. |
+| Lucide (`lucide-vue-next`) | 1.0.0 | ISC | Icons; the Lucide license also records MIT-licensed portions derived from Feather. |
+
+Vite collects the license texts of bundled dependencies in
+`web/dist/licenses.md` during the frontend build. The image installs that file
+at `/licenses/webui/licenses.md`, and the embedded server serves it at
+`/licenses.md`.
+
+Build-only tooling includes Node.js 24, TypeScript, Vite, Vue tooling and the
+Playwright test browser. It is present only in the builder stages and is not
+included in the published runtime image.
+
+## tdl 0.20.4 (bundled in the main image)
 
 - License: **GNU Affero General Public License, version 3 (AGPL-3.0)**. The
-  upstream `LICENSE` file is the full GNU AGPL v3 text and the upstream README
-  states "AGPL-3.0 License".
+  upstream `LICENSE` is the full AGPL v3 text and the upstream README states
+  "AGPL-3.0 License".
 - Copyright/upstream: the `iyear/tdl` project,
   <https://github.com/iyear/tdl>.
-- Use in TeleVault: `internal/vault/tdl.go` pins v0.20.4 and invokes a
-  user-supplied `tdl` executable as a separate process. The TeleVault image
-  does not contain tdl and does not link against it. `scripts/fetch-tdl.sh`
-  downloads the v0.20.4 release archive, verifies its SHA-256 digest, and
-  extracts `tdl` together with its `LICENSE`; operators mount that directory
-  at `/opt/tdl` (see `config.example.toml`).
-- Redistribution note: anyone who redistributes tdl or a modified version must
-  comply with AGPL-3.0, including the corresponding source-code offer and the
-  network-use provisions where they apply. TeleVault's own MPL-2.0 code is not
-  a modified version of tdl.
+- Distribution: the official Linux release binary is downloaded during the
+  image build, verified against the release SHA-256, and installed unmodified
+  at `/opt/tdl/tdl`. The image does not use an external tdl mount.
+  `internal/vault/tdl.go` pins the compatible version and invokes tdl as a
+  separate process over its documented CLI.
+- Architecture pins:
+  - amd64 `tdl_Linux_64bit.tar.gz`:
+    `be251adca3ff96c14fd0417f179e9ff119b8073ed3b3c0ac6fe43ec05ebbda77`
+  - arm64 `tdl_Linux_arm64.tar.gz`:
+    `d51f9f5d018a5dde6e208dbf27f61439aec30fc61b349e1363af5a3a576ec357`
+- Source offer: `/licenses/tdl/SOURCE` records the exact upstream tag, release
+  URL, artifact name and SHA-256. Corresponding source for the pinned release
+  is published at <https://github.com/iyear/tdl/tree/v0.20.4>. Anyone who
+  redistributes the image or a modified tdl must preserve the AGPL license and
+  source offer and comply with AGPL-3.0, including its network-use provisions
+  where they apply.
+- TeleVault's MPL-2.0 code is not a modified version of tdl and does not link
+  against it.
 
-### v2rayN.WebAPI 8.0.5
+## v2rayN.WebAPI 8.0.5 (separate image)
 
 - License: **GNU General Public License, version 3 (GPL-3.0)**. The upstream
-  repository's `LICENSE` is the GNU GPL v3 text, and
+  repository's `LICENSE` is the GNU GPL v3 text and
   `v2rayN/Directory.Build.props` declares
   `<PackageLicenseExpression>GPL-3.0</PackageLicenseExpression>` with author
-  `2dust`. The `v2rayN.WebAPI` project has no separate license and is covered
-  by the repository license.
+  `2dust`. The WebAPI project has no separate license and is covered by the
+  repository license.
 - Copyright/upstream: the `2dust/v2rayN` project,
   <https://github.com/2dust/v2rayN>.
-- Use in TeleVault: `internal/proxy` talks to a separately deployed
-  `v2rayN.WebAPI` instance over its HTTP API; the TeleVault image does not
-  contain or link v2rayN code. `v2rayN.WebAPI` has its own Containerfile and
-  release packaging.
-- Redistribution note: anyone who redistributes v2rayN or a modified version
-  must comply with GPL-3.0, including source availability.
+- Distribution: the `televault-v2rayn` image redistributes the official
+  upstream WebAPI release bundle unmodified and adds an entrypoint plus the
+  license/source-offer files. The bundle is verified against the release asset
+  digest before it is unpacked. The bundled proxy cores (Xray, sing-box and
+  Mihomo) and geo data come from that same upstream release.
+- Version/revision/asset pins:
+  - Version `8.0.5`, source revision
+    `c564ea0a83ef83833766a1245f1ea771342332bf`.
+  - amd64 `v2rayN-linux-64-WebAPI.zip`:
+    `ade1b6db7afed95ad3ce61c058db4f3669e9baaa6434fe7d051237cd5ad49c20`
+  - arm64 `v2rayN-linux-arm64-WebAPI.zip`:
+    `0093d7b8b52e3c954cda781a7a1b03fda0451309b07089af23914ee032ec64f9`
+  - Upstream GPL license text SHA-256:
+    `c93d1d90b1111eae8bbc9824405d60186e0cc5f3e643d9feb3fa66e7629e7f17`
+- Source offer: `/licenses/v2rayn/LICENSE` contains the pinned GPL text and
+  `/licenses/v2rayn/SOURCE` names the exact release, source revision, asset and
+  SHA-256. Corresponding source is published at
+  <https://github.com/2dust/v2rayN/tree/c564ea0a83ef83833766a1245f1ea771342332bf>.
+  Redistributors of the v2rayN image must preserve these files or provide
+  equivalent corresponding source as required by GPL-3.0.
+- Base image: Microsoft .NET `runtime-deps:10.0` (MIT; see
+  <https://github.com/dotnet/runtime/blob/main/LICENSE.TXT>) on Debian. The
+  Debian package license texts remain in the image under
+  `/usr/share/common-licenses`.
+- TeleVault talks to a separately deployed `v2rayN.WebAPI` over its HTTP API;
+  the main TeleVault image does not contain or link v2rayN code.
 
-## Reproducing the license bundle
+## Reproducing the license bundles
 
 From the repository root:
 
 ```sh
 bash scripts/notices.sh /tmp/televault-notices
+bash scripts/fetch-tdl.sh /tmp/televault-tdl
 ```
 
-The output directory must be empty or not yet exist. The script requires Go
-and bash plus standard file utilities; it does not assume Python or jq are
-installed.
+`notices.sh` writes the Go module licenses and the Go runtime notices, and
+`fetch-tdl.sh` verifies and extracts the pinned tdl binary and license. The
+image build adds the pinned tdl license, the upstream v2rayN license, and the
+source-offer files described above. Release archives include `LICENSE`,
+`THIRD_PARTY.md`, `licenses.md`, `go-licenses.tar.gz` and `SHA256SUMS`.

@@ -10,7 +10,7 @@ import { randomUUID } from "node:crypto";
 const dir = mkdtempSync(join(tmpdir(), "tv-browser-"));
 const exe = join(dir, process.platform === "win32" ? "tv.exe" : "tv");
 const credential = randomUUID();
-let app: ChildProcess, agent: ChildProcess | undefined, url: string;
+let app: ChildProcess, url: string;
 const nav = (p: Page, name: string) =>
   p.locator("nav").getByRole("button", { name, exact: true }).click();
 const button = (p: Page, name: string) =>
@@ -19,13 +19,6 @@ const button = (p: Page, name: string) =>
 test.beforeAll(() => {
   test.setTimeout(120000);
   execFileSync("go", ["build", "-o", exe, "../cmd/televault"]);
-  if (process.platform === "linux")
-    execFileSync("go", [
-      "build",
-      "-o",
-      join(dir, "agent"),
-      "../cmd/storage-agent",
-    ]);
 });
 test.beforeEach(async ({ page }) => {
   const socket = createServer();
@@ -38,26 +31,13 @@ test.beforeEach(async ({ page }) => {
   const data = mkdtempSync(join(dir, "case-")),
     cfg = join(data, "config.toml");
   if (process.platform === "linux") {
-    const stage = join(data, "staging"),
-      target = join(data, "target"),
-      sock = join(data, "agent.sock");
+    const stage = join(data, "staging");
     mkdirSync(stage, { mode: 0o700 });
-    mkdirSync(target, { mode: 0o700 });
-    const file = join(data, "agent.toml");
-    writeFileSync(
-      file,
-      `staging = "${stage}"\nstate_dir = "${data}/state"\n[[backends]]\nid = "media"\nkind = "local"\nmount_point = "${target}"\nsubdirectory = "media"\nreserve_bytes = 0\n`,
-      { mode: 0o600 },
-    );
-    agent = spawn(join(dir, "agent"), ["-config", file, "-socket", sock], {
-      stdio: "inherit",
-    });
     writeFileSync(
       cfg,
       readFileSync("../config.example.toml", "utf8")
         .replace("Owner = 0", "Owner = 42")
         .replace("Users = []", "Users = [42]")
-        .replace("/run/televault/agent.sock", sock)
         .replace("/staging", stage),
     );
   }
@@ -88,7 +68,6 @@ test.beforeEach(async ({ page }) => {
 });
 test.afterEach(() => {
   app?.kill();
-  agent?.kill();
 });
 
 test("setup, validation, durable progress and session protection", async ({
@@ -163,18 +142,13 @@ test("shared queue and mobile layout", async ({ page }) => {
   }
 });
 
-test("host policy preview and transactional update", async ({ page }) => {
+test("storage page loads through the action channel", async ({ page }) => {
+  const response = page.waitForResponse((r) =>
+    r.url().endsWith("/api/storage"),
+  );
   await nav(page, "Storage targets");
-  await button(page, "Load host policy").click();
-  if (process.platform !== "linux") {
-    await expect(page.getByRole("alert")).toContainText("Storage agent");
-    return;
-  }
-  await page.getByLabel("Destination subdirectory").fill("archive");
-  await button(page, "Validate & preview").click();
-  await expect(page.locator("h3")).toHaveText("Preview");
-  await button(page, "Apply policy").click();
-  await expect(page.getByRole("status")).toContainText("Policy saved");
+  await response;
+  await expect(page.locator("h1")).toHaveText("Storage targets");
 });
 
 test("authenticated proxy list strips server and subscription details", async ({

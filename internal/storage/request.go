@@ -2,18 +2,13 @@ package storage
 
 import (
 	"errors"
-	"fmt"
 	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 )
 
-// Request identifies one staged file or one status query.
-//
-// For an archive request Task, Backend, Name, SHA256 and Size are required.
-// For an empty Name the request is a status query: Task and Backend are
-// optional, and any supplied SHA256 or Size is ignored.
+// Request identifies one staged file. Archive requires every field.
 type Request struct {
 	Task    string `json:"task"`
 	Backend string `json:"backend"`
@@ -22,48 +17,24 @@ type Request struct {
 	Size    int64  `json:"size"`
 }
 
-const (
-	statusReady    = "ready"
-	statusArchived = "archived"
-	statusUnknown  = "unknown"
-)
-
 var (
 	taskPattern    = regexp.MustCompile(`^[a-f0-9]{32}$`)
 	backendPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 	sha256Pattern  = regexp.MustCompile(`^[a-f0-9]{64}$`)
 )
 
-func (r Request) archive() bool { return r.Name != "" }
-
-// Validate checks all request fields. Status queries intentionally allow an
-// empty Task so that Call can be used for a liveness check.
+// Validate checks all archive request fields.
 func (r Request) Validate() error {
-	if r.archive() {
-		if !taskPattern.MatchString(r.Task) {
-			return errors.New("task must be 32 lowercase hexadecimal characters")
-		}
-		if !backendPattern.MatchString(r.Backend) {
-			return errors.New("invalid backend identifier")
-		}
-		if err := validateName(r.Name); err != nil {
-			return err
-		}
-		if !sha256Pattern.MatchString(r.SHA256) {
-			return errors.New("sha256 must be 64 lowercase hexadecimal characters")
-		}
-		if r.Size < 0 {
-			return errors.New("size must not be negative")
-		}
-		return nil
-	}
-	if r.Task != "" && !taskPattern.MatchString(r.Task) {
+	if !taskPattern.MatchString(r.Task) {
 		return errors.New("task must be 32 lowercase hexadecimal characters")
 	}
-	if r.Backend != "" && !backendPattern.MatchString(r.Backend) {
+	if !backendPattern.MatchString(r.Backend) {
 		return errors.New("invalid backend identifier")
 	}
-	if r.SHA256 != "" && !sha256Pattern.MatchString(r.SHA256) {
+	if err := validateName(r.Name); err != nil {
+		return err
+	}
+	if !sha256Pattern.MatchString(r.SHA256) {
 		return errors.New("sha256 must be 64 lowercase hexadecimal characters")
 	}
 	if r.Size < 0 {
@@ -94,8 +65,4 @@ func validateName(name string) error {
 		}
 	}
 	return nil
-}
-
-func describeRequest(r Request) string {
-	return fmt.Sprintf("task=%s backend=%s", r.Task, r.Backend)
 }

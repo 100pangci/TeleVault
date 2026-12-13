@@ -1,0 +1,25 @@
+# Optional host-storage override for the Compose deployments. Compose merges
+# these volume entries by container target, replacing the default named
+# volumes at /data, /staging and /archive.
+#
+# Docker requires the directories to be writable by the image UID 10001:
+#
+#   sudo install -d -o 10001 -g 10001 -m 0700 \
+#     ~/.local/share/televault/{data,staging,archive}
+#
+# Rootless Podman Compose should also set
+# TELEVAULT_USERNS_MODE=keep-id:uid=10001,gid=10001 in its environment; the
+# invoking user then owns these directories. The archive uses SELinux :z and
+# rslave so a filesystem mounted below the host archive directory after the
+# container starts propagates into the container and can serve a mount_auto or
+# mount_confirm target below /archive.
+#
+# Usage:
+#   docker compose -f deploy/compose/compose.yaml \
+#                  -f deploy/compose/compose.host.yaml up -d
+services:
+  televault:
+    volumes:
+      - "${TELEVAULT_DATA_HOST:?set TELEVAULT_DATA_HOST}:/data:Z"
+      - "${TELEVAULT_STAGING_HOST:?set TELEVAULT_STAGING_HOST}:/staging:z"
+      - "${TELEVAULT_ARCHIVE_HOST:?set TELEVAULT_ARCHIVE_HOST}:/archive:z,rslave"

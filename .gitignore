@@ -7,13 +7,11 @@
 .env*
 !.env.example
 config.toml
-agent.toml
 secrets/
 data/
 staging/
 *.db*
 *.sqlite*
-*.hc
 *.log
 *.pem
 *.key

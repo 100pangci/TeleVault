@@ -25,6 +25,7 @@ import {
   message,
   failure,
   busy,
+  strategyLabel,
   type Settings,
   type Task,
 } from "./client";
@@ -99,6 +100,13 @@ const metrics = computed(
         Archive,
         t("等待归档", "Awaiting archive", "等待歸檔"),
         live.value.Waiting ?? "—",
+      ],
+      [
+        ListChecks,
+        t("待审批归档", "Archive approvals", "待審批歸檔"),
+        (live.value.Storage?.Requests || []).filter(
+          (r: any) => r.State === "pending",
+        ).length,
       ],
       [
         HardDrive,
@@ -343,10 +351,17 @@ const label = (s: string) =>
               ><strong>{{ value }}</strong>
             </article>
           </div>
-          <p v-for="b in live.Storage?.backends" :key="b.id">
-            {{ b.id }} · {{ b.selected?.name || "—" }} ·
-            {{ b.mount.mounted ? b.mount_point : "—" }} ·
-            {{ bytes(b.free_bytes) }}
+          <p v-for="b in live.Storage?.Targets || []" :key="b.Name">
+            {{ b.Name }} · {{ strategyLabel(b.Strategy) }} ·
+            {{
+              live.Storage?.Status?.[b.Name]?.Ready
+                ? "✓"
+                : live.Storage?.Status?.[b.Name]
+                  ? "×"
+                  : "—"
+            }}
+            · {{ bytes(live.Storage?.Status?.[b.Name]?.Free) }} /
+            {{ bytes(live.Storage?.Status?.[b.Name]?.Total) }}
           </p>
           <p v-for="j in active" :key="j.id">
             {{ j.source.peer }} · {{ text(j.state) }} · {{ bytes(j.bytes) }} /
@@ -377,8 +392,12 @@ const label = (s: string) =>
             </p>
             <div class="row">
               <button @click="run(() => proxy('test'))">
-                {{ t("测试连接", "Test connection", "測試連線") }}</button
-              ><button class="tonal" @click="run(() => proxy('nodes'))">
+                {{
+                  t("测试连接", "Test connection", "測試連線")
+                }}</button><button
+                class="tonal"
+                @click="run(() => proxy('nodes'))"
+              >
                 {{ t("加载节点", "Load nodes", "載入節點") }}
               </button>
             </div>
@@ -427,8 +446,12 @@ const label = (s: string) =>
             </p>
             <div class="row" v-if="!login.Pending">
               <button @click="run(() => telegram('code'))">
-                {{ t("手机号登录", "Phone sign-in", "手機號碼登入") }}</button
-              ><button class="tonal" @click="run(() => telegram('qr'))">
+                {{
+                  t("手机号登录", "Phone sign-in", "手機號碼登入")
+                }}</button><button
+                class="tonal"
+                @click="run(() => telegram('qr'))"
+              >
                 {{ t("扫码登录", "QR sign-in", "掃碼登入") }}</button
               ><button class="plain" @click="run(() => telegram('logout'))">
                 {{ t("本地注销", "Sign out locally", "本機登出") }}
@@ -532,8 +555,11 @@ const label = (s: string) =>
           <template v-if="page === 8"
             ><label
               >{{ t("默认目标 ID", "Default target ID", "預設目標 ID")
-              }}<input v-model.trim="settings.Backend" /></label
-            ><Storage :live="live.Storage"
+              }}<input
+                v-model.trim="settings.Backend"
+                pattern="[A-Za-z0-9_-]{1,64}"
+                placeholder="media" /></label
+            ><Storage :live="live.Storage" :progress="live.ArchiveProgress"
           /></template>
           <template v-if="page === 9"
             ><button
@@ -565,8 +591,9 @@ const label = (s: string) =>
           >
           <div class="row" v-if="!login.Pending">
             <button v-if="page < 10" @click="run(() => save(page + 1))">
-              {{ t("保存并继续", "Save & continue", "儲存並繼續") }}</button
-            ><button
+              {{
+                t("保存并继续", "Save & continue", "儲存並繼續")
+              }}</button><button
               v-if="[2, 5, 6, 7, 8].includes(page)"
               class="tonal"
               @click="run(() => save())"

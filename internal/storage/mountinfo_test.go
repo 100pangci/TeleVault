@@ -6,7 +6,7 @@ import (
 )
 
 func TestParseMountInfo(t *testing.T) {
-	document := "36 35 98:0 /mnt1 /mnt/my\\040disk rw,noatime master:1 - ext4 /dev/mapper/veracrypt1 rw,errors=continue\n" +
+	document := "36 35 98:0 /mnt1 /mnt/my\\040disk rw,noatime master:1 - ext4 /dev/sda1 rw,errors=continue\n" +
 		"37 35 0:42 / /run/user/1000 ro,nosuid - tmpfs tmpfs rw,size=1024k\n"
 	entries, err := parseMountInfo([]byte(document))
 	if err != nil {
@@ -18,29 +18,65 @@ func TestParseMountInfo(t *testing.T) {
 	entry := entries[0]
 	if entry.ID != 36 || entry.ParentID != 35 || entry.Major != 98 || entry.Minor != 0 ||
 		entry.MountPoint != "/mnt/my disk" || !entry.ReadWrite ||
-		entry.FSType != "ext4" || entry.Source != "/dev/mapper/veracrypt1" {
+		entry.FSType != "ext4" || entry.Source != "/dev/sda1" {
 		t.Fatalf("unexpected entry: %+v", entry)
 	}
 	if entries[1].ReadWrite {
 		t.Fatal("read-only mount accepted as writable")
 	}
-	found, err := findMount(entries, "/mnt/my disk")
+	found, err := findMount(entries, "/mnt/my disk", 0, false)
 	if err != nil || found.ID != 36 {
 		t.Fatalf("find: %+v err=%v", found, err)
 	}
-	if _, err := findMount(entries, "/mnt/missing"); err == nil {
+	if _, err := findMount(entries, "/mnt/missing", 0, false); err == nil {
 		t.Fatal("missing mount accepted")
 	}
 }
 
-func TestMountInfoRejectsAmbiguity(t *testing.T) {
-	line := "36 35 98:0 / /mnt/media rw - ext4 /dev/sda1 rw"
-	entries, err := parseMountInfo([]byte(line + "\n" + line + "\n"))
-	if err != nil {
-		t.Fatal(err)
+func TestFindMountUsesIdentity(t *testing.T) {
+	entries := []mountEntry{
+		{ID: 10, MountPoint: "/archive/media"},
+		{ID: 11, MountPoint: "/archive/media"},
 	}
-	if _, err := findMount(entries, "/mnt/media"); err == nil {
-		t.Fatal("overmounted path accepted")
+	if _, err := findMount(entries, "/archive/media", 0, false); err == nil {
+		t.Fatal("ambiguous mount accepted without an identity")
+	}
+	found, err := findMount(entries, "/archive/media", 11, true)
+	if err != nil || found.ID != 11 {
+		t.Fatalf("identity did not select the mount: %+v err=%v", found, err)
+	}
+	if _, err := findMount(entries, "/archive/media", 12, true); err == nil {
+		t.Fatal("unknown mount identity accepted")
+	}
+}
+
+func TestCoveringMount(t *testing.T) {
+	entries := []mountEntry{
+		{ID: 1, MountPoint: "/"},
+		{ID: 2, MountPoint: "/archive"},
+		{ID: 3, MountPoint: "/archive/media"},
+	}
+	found, err := coveringMount(entries, "/archive/media/telegram", 0, false)
+	if err != nil || found.ID != 3 {
+		t.Fatalf("longest mount not selected: %+v err=%v", found, err)
+	}
+	found, err = coveringMount(entries, "/archive/other", 0, false)
+	if err != nil || found.ID != 2 {
+		t.Fatalf("archive mount not selected: %+v err=%v", found, err)
+	}
+	found, err = coveringMount(entries, "/elsewhere", 0, false)
+	if err != nil || found.ID != 1 {
+		t.Fatalf("root mount not selected: %+v err=%v", found, err)
+	}
+	if coversMount("/archive", "/archive2/file") {
+		t.Fatal("prefix without a path boundary was treated as a mount ancestor")
+	}
+	if _, err := coveringMount(entries, "/archive/media", 9, true); err == nil {
+		t.Fatal("unknown mount identity accepted")
+	}
+	found, err = coveringMount(entries, "/archive/media", 2, true)
+	if err != nil || found.ID != 2 {
+		t.Fatalf("authoritative mount identity ignored: %+v err=%v", found, err)
 	}
 }
 

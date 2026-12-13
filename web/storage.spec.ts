@@ -1,0 +1,143 @@
+import { test, expect, type Page } from "@playwright/test";
+import { spawn, execFileSync, type ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+
+const exe = join(
+  mkdtempSync(join(tmpdir(), "tv-storage-")),
+  process.platform === "win32" ? "storage.exe" : "storage",
+);
+let app: ChildProcess | undefined, url: string;
+
+const nav = (p: Page, name: string) =>
+  p.locator("nav").getByRole("button", { name, exact: true }).click();
+
+test.beforeAll(() => {
+  test.setTimeout(240000);
+  execFileSync("go", ["test", "-c", "-o", exe, "../internal/vault"]);
+});
+test.beforeEach(async ({ page }) => {
+  app = spawn(exe, ["-test.run=^TestBrowserStorageServer$"], {
+    env: { ...process.env, TV_TEST_STORAGE: "1" },
+  });
+  const lines = createInterface({ input: app.stdout! });
+  url = (await lines[Symbol.asyncIterator]().next()).value as string;
+  expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+  await page.goto(url);
+  await page.getByLabel("Language").selectOption("en");
+  await page.locator(".access input").fill(randomUUID());
+  await page.getByRole("button", { name: "Create administrator" }).click();
+  await expect(page.locator("nav")).toBeVisible();
+  const response = page.waitForResponse((r) =>
+    r.url().endsWith("/api/storage"),
+  );
+  await nav(page, "Storage targets");
+  await response;
+});
+test.afterEach(() => {
+  app?.kill();
+  app = undefined;
+});
+
+test("storage state, files and multilingual labels", async ({ page }) => {
+  await expect(page.getByTestId("target")).toHaveCount(3);
+  await expect(page.getByTestId("status")).toHaveCount(3);
+  await expect(
+    page.getByTestId("status").filter({ hasText: "media" }),
+  ).toContainText("Ready");
+  await expect(
+    page.getByTestId("status").filter({ hasText: "offline" }),
+  ).toContainText("Not ready");
+  await expect(page.getByTestId("request")).toHaveCount(2);
+  await expect(
+    page.getByTestId("request").filter({ hasText: "req-pending" }),
+  ).toContainText("Pending");
+  for (const [name, state] of [
+    ["clip.mp4", "Staged"],
+    ["photo.jpg", "Waiting for volume"],
+    ["album.zip", "Archiving"],
+    ["document.pdf", "Completed"],
+  ])
+    await expect(
+      page.getByTestId("file").filter({ hasText: name }),
+    ).toContainText(state);
+
+  await page.setViewportSize({ width: 375, height: 760 });
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(375);
+
+  await page.getByLabel("Language").selectOption("zh-CN");
+  await expect(
+    page.getByRole("button", { name: "存储目标", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByTestId("status").filter({ hasText: "offline" }),
+  ).toContainText("不可用");
+  await expect(
+    page.getByTestId("file").filter({ hasText: "clip.mp4" }),
+  ).toContainText("已暂存");
+  await page.getByLabel("Language").selectOption("zh-TW");
+  await expect(
+    page.getByRole("button", { name: "儲存目標", exact: true }),
+  ).toBeVisible();
+});
+
+test("targets validate paths and mount details before saving", async ({
+  page,
+}) => {
+  await page.getByRole("button", { name: "Add target" }).click();
+  const card = page.getByTestId("target").nth(3);
+  await expect(card.getByLabel("Name")).toHaveValue("media2");
+  await card.getByLabel("Name").fill("bad name");
+  await expect(card).toContainText("Name must be 1–64 letters");
+  await expect(
+    page.getByRole("button", { name: "Save targets" }),
+  ).toBeDisabled();
+  await card.getByLabel("Name").fill("extra");
+  await card.getByLabel("Strategy").selectOption("mount_confirm");
+  await expect(card.getByLabel("Path")).toHaveValue("/archive/extra");
+  await expect(card).toContainText("Mount strategies require a major:minor");
+  await expect(card).toContainText("Mount strategies require a filesystem");
+  await card.getByLabel("Path").fill("/archive");
+  await expect(card).toContainText("subdirectory below /archive");
+  await card.getByLabel("Path").fill("/archive/extra");
+  await card.getByLabel("Device").fill("bad");
+  await expect(card).toContainText("major:minor");
+  await card.getByLabel("Device").fill("8:3");
+  await card.getByLabel("Filesystem").fill("xfs");
+  await expect(
+    page.getByRole("button", { name: "Save targets" }),
+  ).toBeEnabled();
+  const response = page.waitForResponse((r) =>
+    r.url().endsWith("/api/storage_save"),
+  );
+  await page.getByRole("button", { name: "Save targets" }).click();
+  await response;
+  await expect(page.getByRole("status")).toHaveText("Targets saved");
+  await expect(page.getByTestId("target")).toHaveCount(4);
+  await expect(
+    page.getByTestId("status").filter({ hasText: "extra" }),
+  ).toContainText("Ready");
+});
+
+test("requests can be approved, declined and retried", async ({ page }) => {
+  const pending = page
+    .getByTestId("request")
+    .filter({ hasText: "req-pending" });
+  await pending.getByRole("button", { name: "Confirm" }).click();
+  await expect(pending).toContainText("Approved");
+  await expect(pending.getByRole("button")).toHaveCount(0);
+
+  const declined = page
+    .getByTestId("request")
+    .filter({ hasText: "req-decline" });
+  await declined.getByRole("button", { name: "Decline" }).click();
+  await expect(declined).toContainText("Declined");
+  await declined.getByRole("button", { name: "Retry" }).click();
+  // Retry clears the refusal. Only the worker can issue a fresh request ID.
+  await expect(declined).toHaveCount(0);
+});

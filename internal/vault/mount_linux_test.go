@@ -1,0 +1,135 @@
+package vault
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+
+	"github.com/go-telegram/bot"
+	"golang.org/x/sys/unix"
+	"televault/internal/storage"
+)
+
+// Run under unshare in a private, disposable user and mount namespace.
+func TestDetachDuringCopy(t *testing.T) {
+	if os.Getenv("TV_TEST_DETACH") != "1" {
+		t.Skip("requires an isolated user namespace")
+	}
+	dir, stage, data := t.TempDir(), t.TempDir(), t.TempDir()
+	target := storage.Target{Name: "media", Path: dir, Strategy: "mount_auto", FSType: "tmpfs"}
+	if st, e := storage.Probe(target); e != nil || st.Ready {
+		t.Fatalf("underlying directory accepted: %+v %v", st, e)
+	}
+	must(t, unix.Mount("tmpfs", dir, "tmpfs", unix.MS_NOSUID|unix.MS_NODEV, "size=16m"))
+	mounted := true
+	defer func() {
+		if mounted {
+			_ = unix.Unmount(dir, unix.MNT_DETACH)
+		}
+	}()
+	st, e := storage.Probe(target)
+	must(t, e)
+	if !st.Ready {
+		t.Fatal(st)
+	}
+	target.Device = st.Device
+	id := "0123456789abcdef0123456789abcdef"
+	must(t, os.Mkdir(filepath.Join(stage, id), 0700))
+	src := filepath.Join(stage, id, "media.dat")
+	must(t, os.WriteFile(src, make([]byte, 4<<20), 0600))
+	f, e := digest(src)
+	must(t, e)
+	r := storage.Request{Task: id, Backend: target.Name, Name: f.Name, SHA256: f.SHA, Size: f.Size}
+	receipt, e := storage.ArchiveProgress(t.Context(), stage, data, target, st.Identity, r, func(n int64) {
+		if mounted && n > 0 {
+			must(t, unix.Unmount(dir, unix.MNT_DETACH))
+			mounted = false
+		}
+	})
+	if mounted || e == nil || receipt != "" {
+		t.Fatalf("unexpected result after detach: %q %v", receipt, e)
+	}
+	files, e := os.ReadDir(dir)
+	must(t, e)
+	if len(files) != 0 {
+		t.Fatal("wrote into underlying directory")
+	}
+	got, e := digest(src)
+	must(t, e)
+	if got != f {
+		t.Fatal("lost staging")
+	}
+}
+
+// Run only in the throwaway scratch image created by tests/archive-linux.sh.
+func TestRealMountConfirmation(t *testing.T) {
+	if os.Getenv("TV_TEST_TMPFS") != "1" {
+		t.Skip("requires disposable /archive/disk tmpfs")
+	}
+	ctx := t.Context()
+	target := storage.Target{Name: "media", Path: "/archive/disk", Strategy: "mount_confirm", FSType: "tmpfs", Device: "0:0"}
+	st, e := storage.Probe(target)
+	must(t, e)
+	if st.FSType != "tmpfs" || st.Device == "" {
+		t.Fatalf("unexpected mount: %+v", st)
+	}
+	target.Device = st.Device
+	var sent atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sent.Add(1)
+		fmt.Fprint(w, `{"ok":true,"result":{"message_id":17}}`)
+	}))
+	defer server.Close()
+	client, e := bot.New("123456:test", bot.WithSkipGetMe(), bot.WithServerURL(server.URL))
+	must(t, e)
+	data := t.TempDir()
+	q, e := openDB(filepath.Join(data, "tasks.db"))
+	must(t, e)
+	defer q.Close()
+	s := &service{Config: Config{Data: data, Stage: t.TempDir(), Owner: 9, Backend: "media"}, q: q, bot: client}
+	s.online.Store(true)
+	must(t, s.saveTargets([]storage.Target{target}))
+	j, e := q.add(9, "media", Source{Peer: "example"}, false)
+	must(t, e)
+	_, e = q.Exec(`UPDATE jobs SET state='DOWNLOADING' WHERE id=?`, j.ID)
+	must(t, e)
+	dir := filepath.Join(s.Stage, j.ID)
+	must(t, os.Mkdir(dir, 0700))
+	var files []file
+	for _, name := range []string{"first.txt", "second.txt"} {
+		path := filepath.Join(dir, name)
+		must(t, os.WriteFile(path, []byte(name), 0600))
+		f, e := digest(path)
+		must(t, e)
+		files = append(files, f)
+	}
+	must(t, q.stage(j, files))
+	j, e = q.claim(true)
+	must(t, e)
+	if !errors.Is(s.archive(ctx, j), errStorage) || sent.Load() != 1 {
+		t.Fatalf("expected one prompt, got %d", sent.Load())
+	}
+	if _, e = os.Stat(filepath.Join(target.Path, j.ID)); !os.IsNotExist(e) {
+		t.Fatal("wrote before confirmation")
+	}
+	c, e := s.request(j.Backend)
+	must(t, e)
+	must(t, s.decide(ctx, "storage_confirm", c.ID))
+	must(t, s.archive(ctx, j))
+	for _, f := range files {
+		got, e := os.ReadFile(filepath.Join(target.Path, j.ID, f.Name))
+		must(t, e)
+		if string(got) != f.Name {
+			t.Fatal("archive content mismatch")
+		}
+		must(t, s.cleanup())
+	}
+	if _, e = os.Stat(dir); !os.IsNotExist(e) || sent.Load() != 1 {
+		t.Fatal("cleanup or grant consumption failed")
+	}
+}
