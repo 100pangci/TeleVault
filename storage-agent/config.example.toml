@@ -1,0 +1,20 @@
+# Host only. Never mount this configuration into the application container.
+staging = "/srv/televault/staging"
+
+# Optional. Keep durable receipts outside staging, private to the agent user.
+# state_dir = "/srv/televault/agent-state"
+
+# Optional. Used read-only (`veracrypt -t --list`) to map a mount to its volume.
+# veracrypt_bin = "/usr/bin/veracrypt"
+
+[[backends]]
+id = "media"
+kind = "veracrypt"
+scan_dir = "/srv/volumes"
+pattern = '^大好き([0-9]+)\.hc$'
+number_group = 1
+mount_point = "/mnt/media"
+subdirectory = "Telegram"
+
+# Optional headroom in bytes required on the target in addition to file size.
+# reserve_bytes = 5368709120

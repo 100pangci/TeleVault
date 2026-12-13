@@ -1,0 +1,16 @@
+[Unit]
+Description=TeleVault host storage agent
+
+[Service]
+ExecStart=%h/.local/bin/televault-storage -config %h/.config/televault/agent.toml -socket %t/televault/agent.sock
+RuntimeDirectory=televault
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=restart
+UMask=0077
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

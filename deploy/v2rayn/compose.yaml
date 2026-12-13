@@ -1,0 +1,35 @@
+name: televault-v2rayn
+
+services:
+  v2rayn:
+    image: localhost/televault-v2rayn:8.0.5
+    build:
+      context: .
+      dockerfile: Containerfile
+      args:
+        V2RAYN_VERSION: 8.0.5
+        RID: ${V2RAYN_BUILD_RID:-linux-x64}
+    restart: unless-stopped
+    stop_grace_period: 30s
+    secrets:
+      - v2rayn_web_api_key
+    environment:
+      V2RAYN_WEB_API_KEY_FILE: /run/secrets/v2rayn_web_api_key
+      V2RAYN_WEB_AUTOSTART: "false"
+      V2RAYN_WEB_PROXY_PORT: ${TELEVAULT_V2RAYN_PROXY_PORT:-10808}
+      V2RAYN_WEB_PROXY_LISTEN_ALL: "true"
+    ports:
+      # Keep both surfaces on loopback unless another isolated container
+      # network explicitly needs them. Never publish 5080 to the Internet.
+      - "127.0.0.1:${TELEVAULT_V2RAYN_API_PORT:-5080}:5080/tcp"
+      - "127.0.0.1:${TELEVAULT_V2RAYN_PROXY_PORT:-10808}:${TELEVAULT_V2RAYN_PROXY_PORT:-10808}/tcp"
+      - "127.0.0.1:${TELEVAULT_V2RAYN_PROXY_PORT:-10808}:${TELEVAULT_V2RAYN_PROXY_PORT:-10808}/udp"
+    volumes:
+      - v2rayn-data:/data
+
+secrets:
+  v2rayn_web_api_key:
+    file: ${V2RAYN_WEB_API_KEY_FILE:?set V2RAYN_WEB_API_KEY_FILE to a file containing the Management Key}
+
+volumes:
+  v2rayn-data:

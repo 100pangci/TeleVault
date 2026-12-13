@@ -1,0 +1,19 @@
+# Replace Owner and Users with the numeric ID of your logged-in Telegram account.
+Owner = 0
+Users = []
+Data = "/data"
+Stage = "/staging"
+Socket = "/run/televault/agent.sock"
+Backend = "media"
+TDL = "/opt/tdl/tdl"
+
+# One durable tdl login per namespace.
+Namespace = "vault"
+Socks = "socks5://v2rayn:10808"
+WebAPI = "http://v2rayn:5080"
+BotSecret = "/run/secrets/bot"
+APISecret = "/run/secrets/webapi"
+Threads = 4
+Limit = 2
+MaxBytes = 53687091200
+ReserveBytes = 5368709120

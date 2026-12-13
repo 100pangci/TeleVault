@@ -1,0 +1,38 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/signal"
+	"syscall"
+	"televault/internal/vault"
+)
+
+var version = "dev"
+
+func main() {
+	vault.Private()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
+	path := flag.String("config", "/etc/televault/config.toml", "application config")
+	flag.Usage = func() {
+		fmt.Fprintln(os.Stderr, "televault [-config PATH] serve|check|health|version|login code|login qr|nodes|switch ID|subscribe FILE|storage")
+		flag.PrintDefaults()
+	}
+	flag.Parse()
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	if flag.Arg(0) == "version" {
+		fmt.Println("TeleVault", version)
+	}
+	c, e := vault.Load(*path)
+	if e == nil {
+		e = c.Run(ctx, flag.Args())
+	}
+	if e != nil {
+		slog.Error("command failed", "error", e.Error())
+		os.Exit(1)
+	}
+}

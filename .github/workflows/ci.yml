@@ -1,0 +1,77 @@
+name: Core and OCI
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 3 * * 1'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go mod verify && go vet ./...
+      - run: test -z "$(gofmt -l cmd internal)"
+      - run: bash scripts/fetch-tdl.sh "$RUNNER_TEMP/tdl"
+      - run: TDL_TEST_BINARY="$RUNNER_TEMP/tdl/tdl" go test -race -count=1 -timeout 8m ./...
+      - run: |
+          sed -e 's/Owner = 0/Owner = 1/' -e 's/Users = \[\]/Users = [1]/' config.example.toml > "$RUNNER_TEMP/test.toml"
+          go run ./cmd/televault -config "$RUNNER_TEMP/test.toml" check
+          go run ./cmd/storage-agent -config storage-agent/config.example.toml -check
+      - run: bash scripts/upstream.sh
+      - run: bash scripts/ci-webapi.sh
+      - run: docker build -f Containerfile -t televault:check .
+      - run: docker run --rm --network none -v "$RUNNER_TEMP/test.toml:/etc/televault/config.toml:ro" televault:check check
+      - uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: televault:check
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+          ignore-unfixed: true
+      - name: Cross compile agent and service
+        run: |
+          mkdir dist
+          for arch in amd64 arm64; do
+            for cmd in storage-agent televault; do
+              CGO_ENABLED=0 GOARCH=$arch go build -trimpath -ldflags="-X main.version=$GITHUB_REF_NAME" -o "dist/$cmd-$arch" "./cmd/$cmd"
+            done
+          done
+          bash scripts/notices.sh dist/notices
+          cp LICENSE THIRD_PARTY.md dist/
+          (cd dist && sha256sum *-amd64 *-arm64 > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-binaries
+          path: dist/
+  oci:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - id: image
+        shell: bash
+        run: echo "repo=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@v3
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Containerfile
+          platforms: linux/amd64,linux/arm64
+          build-args: VERSION=${{ github.ref_name }}
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          push: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+          tags: ${{ steps.image.outputs.repo }}:${{ github.ref_type == 'tag' && github.ref_name || github.sha }}

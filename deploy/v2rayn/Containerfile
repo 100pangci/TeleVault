@@ -1,0 +1,75 @@
+# syntax=docker/dockerfile:1.7
+#
+# Independent, locally built container for the OFFICIAL v2rayN 8.0.5 WebAPI
+# release. It does not use dotnet publish and is not part of the repository's
+# main image.
+#
+# Build from the repository root:
+#   docker build -f deploy/v2rayn/Containerfile -t localhost/televault-v2rayn:8.0.5 deploy/v2rayn
+#
+# Supported runtime identifiers: linux-x64 (default), linux-arm64.
+
+ARG V2RAYN_VERSION=8.0.5
+ARG RID=linux-x64
+
+FROM --platform=$BUILDPLATFORM alpine:3.22 AS release
+ARG V2RAYN_VERSION
+ARG RID
+RUN apk add --no-cache ca-certificates curl unzip
+RUN set -eu; \
+    case "$RID" in \
+        linux-x64) \
+            asset="v2rayN-linux-64-WebAPI.zip"; \
+            sha256="ade1b6db7afed95ad3ce61c058db4f3669e9baaa6434fe7d051237cd5ad49c20" ;; \
+        linux-arm64) \
+            asset="v2rayN-linux-arm64-WebAPI.zip"; \
+            sha256="0093d7b8b52e3c954cda781a7a1b03fda0451309b07089af23914ee032ec64f9" ;; \
+        *) echo "Unsupported RID: $RID (expected linux-x64 or linux-arm64)" >&2; exit 2 ;; \
+    esac; \
+    curl -fL --retry 3 --retry-delay 2 \
+        "https://github.com/2dust/v2rayN/releases/download/${V2RAYN_VERSION}/${asset}" \
+        -o /tmp/webapi.zip; \
+    printf '%s  %s\n' "$sha256" /tmp/webapi.zip | sha256sum -c -; \
+    mkdir -p /out; \
+    unzip -q /tmp/webapi.zip -d /out; \
+    rm -f /tmp/webapi.zip; \
+    chmod 755 /out/v2rayN.WebAPI /out/bin/xray/xray /out/bin/sing_box/sing-box /out/bin/mihomo/mihomo; \
+    if [ -f /out/bin/sing_box/libcronet.so ]; then chmod 644 /out/bin/sing_box/libcronet.so; fi; \
+    test -x /out/v2rayN.WebAPI; \
+    test -f /out/v2rayN.WebAPI.build.json; \
+    test -f /out/.env.example; \
+    test -x /out/bin/xray/xray; \
+    test -x /out/bin/sing_box/sing-box; \
+    test -x /out/bin/mihomo/mihomo; \
+    test -f /out/bin/geosite.dat; \
+    test -f /out/bin/geoip.dat
+
+FROM mcr.microsoft.com/dotnet/runtime-deps:10.0 AS runtime
+ARG V2RAYN_VERSION
+LABEL org.opencontainers.image.title="TeleVault v2rayN WebAPI" \
+      org.opencontainers.image.description="Official v2rayN.WebAPI 8.0.5 release plus an independent TeleVault entrypoint" \
+      org.opencontainers.image.version="$V2RAYN_VERSION" \
+      org.opencontainers.image.revision="c564ea0a83ef83833766a1245f1ea771342332bf" \
+      org.opencontainers.image.source="https://github.com/2dust/v2rayN"
+
+WORKDIR /app
+COPY --from=release --chown=10001:10001 /out/ ./
+COPY --chown=10001:10001 docker-entrypoint.sh /usr/local/bin/v2rayn-entrypoint
+RUN chmod 0555 /usr/local/bin/v2rayn-entrypoint \
+    && mkdir -p /data \
+    && chown 10001:10001 /data
+
+ENV ASPNETCORE_URLS=http://0.0.0.0:5080 \
+    V2RAYN_DATA_HOME=/data \
+    V2RAYN_WEB_PROXY_PORT=10808 \
+    V2RAYN_WEB_PROXY_LISTEN_ALL=true \
+    V2RAYN_WEB_AUTOSTART=false \
+    V2RAYN_WEB_API_KEY_FILE=/run/secrets/v2rayn_web_api_key \
+    DOTNET_BUNDLE_EXTRACT_BASE_DIR=/data/.net-bundle \
+    HOME=/data
+
+VOLUME ["/data"]
+EXPOSE 5080/tcp 10808/tcp 10808/udp
+USER 10001:10001
+ENTRYPOINT ["/usr/local/bin/v2rayn-entrypoint"]
+CMD ["--foreground"]

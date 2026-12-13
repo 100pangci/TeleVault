@@ -1,0 +1,14 @@
+**
+!go.mod
+!go.sum
+!LICENSE
+!THIRD_PARTY.md
+!cmd/
+!cmd/**
+!internal/
+!internal/**
+!scripts/
+!scripts/notices.sh
+**/secrets/
+**/*.db*
+**/config.toml

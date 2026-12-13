@@ -1,0 +1,17 @@
+/bin/
+/dist/
+/televault
+*.exe
+*.test
+*.out
+.env*
+!.env.example
+config.toml
+agent.toml
+secrets/
+data/
+staging/
+*.db*
+*.sqlite*
+*.hc
+*.log
