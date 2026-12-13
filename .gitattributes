@@ -4,4 +4,12 @@
 *.container text eol=lf
 *.network text eol=lf
 *.service text eol=lf
+*.vue text eol=lf
+*.ts text eol=lf
+*.css text eol=lf
+*.html text eol=lf
+*.json text eol=lf
+*.yml text eol=lf
+*.toml text eol=lf
+*.md text eol=lf
 Containerfile text eol=lf

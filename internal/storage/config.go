@@ -85,6 +85,9 @@ func (c *Config) Validate() error {
 	if len(c.Backends) == 0 {
 		return errors.New("at least one backend is required")
 	}
+	if len(c.Backends) > maxPolicyBackends {
+		return fmt.Errorf("at most %d backends are supported", maxPolicyBackends)
+	}
 	seen := make(map[string]struct{}, len(c.Backends))
 	roots := []string{c.Staging, c.StateDir}
 	for index := range c.Backends {

@@ -16,6 +16,65 @@ func (f handlerFunc) Handle(ctx context.Context, request Request) (string, error
 	return f(ctx, request)
 }
 
+func (f handlerFunc) Status(context.Context) (*StatusReport, error) {
+	return nil, coded(codeStatus, errors.New("status not implemented"))
+}
+
+func (f handlerFunc) GetPolicy(context.Context) (*PolicyView, error) {
+	return nil, coded(codePolicy, errors.New("policy not implemented"))
+}
+
+func (f handlerFunc) PreviewPolicy(context.Context, Policy) (*PolicyPreview, error) {
+	return nil, coded(codePolicy, errors.New("policy not implemented"))
+}
+
+func (f handlerFunc) ApplyPolicy(context.Context, Policy) (*PolicyPreview, error) {
+	return nil, coded(codePolicy, errors.New("policy not implemented"))
+}
+
+type testHandler struct {
+	handle    func(context.Context, Request) (string, error)
+	status    func(context.Context) (*StatusReport, error)
+	getPolicy func(context.Context) (*PolicyView, error)
+	preview   func(context.Context, Policy) (*PolicyPreview, error)
+	apply     func(context.Context, Policy) (*PolicyPreview, error)
+}
+
+func (h *testHandler) Handle(ctx context.Context, request Request) (string, error) {
+	if h.handle == nil {
+		return "", coded(codeInternal, errors.New("archive not implemented"))
+	}
+	return h.handle(ctx, request)
+}
+
+func (h *testHandler) Status(ctx context.Context) (*StatusReport, error) {
+	if h.status == nil {
+		return nil, coded(codeStatus, errors.New("status not implemented"))
+	}
+	return h.status(ctx)
+}
+
+func (h *testHandler) GetPolicy(ctx context.Context) (*PolicyView, error) {
+	if h.getPolicy == nil {
+		return nil, coded(codePolicy, errors.New("policy not implemented"))
+	}
+	return h.getPolicy(ctx)
+}
+
+func (h *testHandler) PreviewPolicy(ctx context.Context, candidate Policy) (*PolicyPreview, error) {
+	if h.preview == nil {
+		return nil, coded(codePolicy, errors.New("policy not implemented"))
+	}
+	return h.preview(ctx, candidate)
+}
+
+func (h *testHandler) ApplyPolicy(ctx context.Context, candidate Policy) (*PolicyPreview, error) {
+	if h.apply == nil {
+		return nil, coded(codePolicy, errors.New("policy not implemented"))
+	}
+	return h.apply(ctx, candidate)
+}
+
 func startTestServer(t *testing.T, h handler) string {
 	t.Helper()
 	socket := filepath.Join(t.TempDir(), "agent.sock")
@@ -143,5 +202,125 @@ func TestHandlerErrorIsSanitized(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), codeUnavailable) ||
 		strings.Contains(err.Error(), "secret") {
 		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestManagementRoundTrip(t *testing.T) {
+	report := &StatusReport{
+		Staging:  "/srv/staging",
+		StateDir: "/srv/state",
+		Backends: []BackendStatus{{
+			ID:             "media",
+			Kind:           KindLocal,
+			MountPoint:     "/srv/destination",
+			Subdirectory:   "Telegram",
+			Destination:    DestinationStatus{Exists: true, Writable: true},
+			ArchiveAllowed: true,
+		}},
+	}
+	view := &PolicyView{
+		Staging:      "/srv/staging",
+		StateDir:     "/srv/state",
+		VeraCryptBin: "/usr/bin/veracrypt",
+		Backends: []PolicyBackend{{
+			ID:           "media",
+			Kind:         KindLocal,
+			MountPoint:   "/srv/destination",
+			Subdirectory: "Telegram",
+		}},
+		Allowed: []AllowedTarget{{Kind: KindLocal, MountPoint: "/srv/destination"}},
+	}
+	preview := &PolicyPreview{Valid: true, ArchiveReady: true, Status: report}
+	applied := false
+	socket := startTestServer(t, &testHandler{
+		status: func(context.Context) (*StatusReport, error) {
+			return report, nil
+		},
+		getPolicy: func(context.Context) (*PolicyView, error) {
+			return view, nil
+		},
+		preview: func(_ context.Context, candidate Policy) (*PolicyPreview, error) {
+			if len(candidate.Backends) != 1 || candidate.Backends[0].Subdirectory != "Other" {
+				t.Errorf("unexpected candidate: %+v", candidate)
+			}
+			return preview, nil
+		},
+		apply: func(_ context.Context, candidate Policy) (*PolicyPreview, error) {
+			applied = true
+			if len(candidate.Backends) != 1 || candidate.Backends[0].ReserveBytes != 1234 {
+				t.Errorf("unexpected applied candidate: %+v", candidate)
+			}
+			return preview, nil
+		},
+	})
+
+	gotStatus, err := Status(context.Background(), socket)
+	if err != nil || gotStatus.Staging != report.Staging || len(gotStatus.Backends) != 1 ||
+		!gotStatus.Backends[0].ArchiveAllowed {
+		t.Fatalf("status=%+v err=%v", gotStatus, err)
+	}
+	gotPolicy, err := GetPolicy(context.Background(), socket)
+	if err != nil || gotPolicy.VeraCryptBin != view.VeraCryptBin ||
+		len(gotPolicy.Allowed) != 1 || gotPolicy.Allowed[0].MountPoint != "/srv/destination" {
+		t.Fatalf("policy=%+v err=%v", gotPolicy, err)
+	}
+	candidate := Policy{Backends: []PolicyBackend{{
+		ID:           "media",
+		Kind:         KindLocal,
+		MountPoint:   "/srv/destination",
+		Subdirectory: "Other",
+	}}}
+	gotPreview, err := PreviewPolicy(context.Background(), socket, candidate)
+	if err != nil || !gotPreview.Valid || gotPreview.Status == nil {
+		t.Fatalf("preview=%+v err=%v", gotPreview, err)
+	}
+	candidate.Backends[0].ReserveBytes = 1234
+	gotApply, err := ApplyPolicy(context.Background(), socket, candidate)
+	if err != nil || !gotApply.Valid || !applied {
+		t.Fatalf("apply=%+v applied=%v err=%v", gotApply, applied, err)
+	}
+}
+
+func TestManagementValidationAndSanitization(t *testing.T) {
+	socket := startTestServer(t, &testHandler{
+		preview: func(context.Context, Policy) (*PolicyPreview, error) {
+			return &PolicyPreview{Valid: false, Error: "at least one backend is required"}, nil
+		},
+		apply: func(context.Context, Policy) (*PolicyPreview, error) {
+			return nil, coded(codePolicy, errors.New("secret config path"))
+		},
+	})
+	preview, err := PreviewPolicy(context.Background(), socket, Policy{})
+	if err != nil || preview.Valid || !strings.Contains(preview.Error, "at least one backend") {
+		t.Fatalf("invalid preview=%+v err=%v", preview, err)
+	}
+	_, err = ApplyPolicy(context.Background(), socket, Policy{})
+	if err == nil || !strings.Contains(err.Error(), codePolicy) || strings.Contains(err.Error(), "secret") {
+		t.Fatalf("unexpected apply error: %v", err)
+	}
+
+	for _, document := range []string{
+		`{"op":"status","task":"x"}`,
+		`{"op":"status","task":""}`,
+		`{"op":"policy.preview"}`,
+		`{"op":"policy.preview","policy":{"backends":[],"extra":1}}`,
+		`{"op":"delete"}`,
+	} {
+		conn, err := net.Dial("unix", socket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := conn.Write([]byte(document + "\n")); err != nil {
+			conn.Close()
+			t.Fatal(err)
+		}
+		response, err := decodeResponse(conn)
+		conn.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if response.OK || response.Error != codeInvalid {
+			t.Fatalf("%s: unexpected response: %+v", document, response)
+		}
 	}
 }

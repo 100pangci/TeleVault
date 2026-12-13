@@ -36,6 +36,9 @@ func Load(path string) (Config, error) {
 	if toml.NewDecoder(f).DisallowUnknownFields().Decode(&c) != nil {
 		return c, errors.New("invalid TOML configuration")
 	}
+	return c.validate()
+}
+func (c Config) validate() (Config, error) {
 	for _, p := range []string{c.Data, c.Stage, c.Socket, c.BotSecret, c.APISecret, c.TDL} {
 		if !filepath.IsAbs(p) || filepath.Clean(p) != p || filepath.Dir(p) == p || strings.ContainsAny(p, ",\x00\r\n") {
 			return c, errors.New("expected absolute normalized paths")

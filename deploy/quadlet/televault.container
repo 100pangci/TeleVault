@@ -1,11 +1,18 @@
 [Unit]
 Description=TeleVault
-Requires=televault-storage.service
-After=televault-storage.service
+Wants=network-online.target
+After=network-online.target
 
 [Container]
+# Default to the locally built image. For registry auto-update, replace this
+# with ghcr.io/OWNER/televault:latest, remove Pull=never and enable
+# AutoUpdate=registry (or uncomment the alternative below).
 Image=localhost/televault:dev
 Pull=never
+# Registry alternative with podman auto-update:
+#Image=ghcr.io/OWNER/televault:latest
+#Pull=missing
+#AutoUpdate=registry
 ContainerName=televault
 Network=vault.network
 UserNS=keep-id
@@ -14,15 +21,33 @@ Group=%G
 NoNewPrivileges=true
 DropCapability=all
 ReadOnly=true
-Volume=%h/.config/televault/config.toml:/etc/televault/config.toml:ro,z
-Volume=%h/.config/televault/secrets:/run/secrets:ro,z
-Volume=%h/.local/share/televault/tdl:/opt/tdl:ro,z
+PublishPort=127.0.0.1:8080:8080
 Volume=%h/.local/share/televault/data:/data:Z
 Volume=%h/.local/share/televault/staging:/staging:z
-Volume=%t/televault:/run/televault:ro,z
-HealthCmd=/usr/bin/televault health
-HealthInterval=60s
-HealthTimeout=30s
+Volume=%h/.local/share/televault/tdl:/opt/tdl:ro,z
+Environment=TV_LISTEN=:8080
+Environment=TV_DATA=/data
+
+# Optional: accept an additional Host header, for example behind a reverse
+# proxy. The default only accepts localhost, 127.0.0.1 and [::1]. Include the
+# port when the browser sends one, for example TV_HOST=televault.example:8443.
+#Environment=TV_HOST=televault.example
+
+# Optional: terminate TLS in TeleVault instead of a reverse proxy. Mount the
+# key pair read-only and point both variables at the files inside the container.
+#Volume=%h/.config/televault/tls:/run/tls:ro,z
+#Environment=TV_TLS_CERT=/run/tls/fullchain.pem
+#Environment=TV_TLS_KEY=/run/tls/key.pem
+
+# Optional: deployment defaults and file-based secrets. The web interface can
+# configure the same values at first start; leave these commented for a
+# zero-config installation.
+#Volume=%h/.config/televault/config.toml:/etc/televault/config.toml:ro,z
+#Volume=%h/.config/televault/secrets:/run/secrets:ro,z
+
+# Optional: the host storage agent and its restricted socket. Start
+# televault-storage.service first when this mount is enabled.
+#Volume=%t/televault:/run/televault:ro,z
 
 [Service]
 Restart=always

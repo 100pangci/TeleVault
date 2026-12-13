@@ -7,11 +7,18 @@ staging = "/srv/televault/staging"
 # Optional. Used read-only (`veracrypt -t --list`) to map a mount to its volume.
 # veracrypt_bin = "/usr/bin/veracrypt"
 
+# Every [[backends]] entry below is also an authorization boundary for the
+# WebUI policy API: only these kind/scan_dir/mount_point combinations may be
+# reused. Adding a new destination requires editing this file and restarting
+# the service. The WebUI may add, remove and reorder entries within these
+# combinations and may edit id, pattern, number_group, subdirectory and
+# reserve_bytes.
+
 [[backends]]
 id = "media"
 kind = "veracrypt"
 scan_dir = "/srv/volumes"
-pattern = '^大好き([0-9]+)\.hc$'
+pattern = '^volume([0-9]+)\.hc$'
 number_group = 1
 mount_point = "/mnt/media"
 subdirectory = "Telegram"

@@ -22,6 +22,8 @@ const (
 	codeSource      = "staged file rejected"
 	codeConflict    = "archive conflict"
 	codeInternal    = "archive failed"
+	codeStatus      = "status failed"
+	codePolicy      = "policy failed"
 )
 
 func coded(code string, err error) error {
@@ -32,6 +34,10 @@ func coded(code string, err error) error {
 // protocol tests, which keeps the wire contract testable on any platform.
 type handler interface {
 	Handle(context.Context, Request) (string, error)
+	Status(context.Context) (*StatusReport, error)
+	GetPolicy(context.Context) (*PolicyView, error)
+	PreviewPolicy(context.Context, Policy) (*PolicyPreview, error)
+	ApplyPolicy(context.Context, Policy) (*PolicyPreview, error)
 }
 
 type codedError struct {
@@ -42,12 +48,12 @@ type codedError struct {
 func (e *codedError) Error() string { return e.code }
 func (e *codedError) Unwrap() error { return e.err }
 
-func errorCode(err error) string {
+func errorCode(err error, fallback string) string {
 	var coded *codedError
 	if errors.As(err, &coded) {
 		return coded.code
 	}
-	return "archive failed"
+	return fallback
 }
 
 func serve(ctx context.Context, listener net.Listener, h handler) error {
@@ -103,28 +109,86 @@ func serveConn(ctx context.Context, conn net.Conn, h handler) {
 	request, err := decodeRequest(conn)
 	_ = conn.SetReadDeadline(time.Time{})
 	if err != nil {
-		_ = conn.SetWriteDeadline(time.Now().Add(responseWriteTimeout))
-		_ = encodeResponse(conn, wireResponse{Error: "invalid request"})
-		return
-	}
-	if err := request.Validate(); err != nil {
-		_ = conn.SetWriteDeadline(time.Now().Add(responseWriteTimeout))
-		_ = encodeResponse(conn, wireResponse{Error: "invalid request"})
+		rejectInvalid(conn)
 		return
 	}
 
-	result, err := h.Handle(ctx, request)
-	response := wireResponse{OK: true, Result: result}
-	if err != nil {
-		if ctx.Err() != nil {
-			response = wireResponse{Error: "agent stopping"}
-		} else {
-			slog.Warn("storage agent request failed", "request", describeRequest(request), "error", err)
-			response = wireResponse{Error: errorCode(err)}
+	var response wireResponse
+	switch request.Op {
+	case "":
+		if request.Policy != nil {
+			rejectInvalid(conn)
+			return
 		}
+		archiveRequest := request.archiveRequest()
+		if err := archiveRequest.Validate(); err != nil {
+			rejectInvalid(conn)
+			return
+		}
+		result, err := h.Handle(ctx, archiveRequest)
+		response = wireResponse{OK: true, Result: result}
+		if err != nil {
+			response = failureResponse(ctx, request, err, codeInternal)
+		}
+	case opStatus:
+		if !request.managementOnly() || request.Policy != nil {
+			rejectInvalid(conn)
+			return
+		}
+		status, err := h.Status(ctx)
+		response = wireResponse{OK: true, Status: status}
+		if err != nil {
+			response = failureResponse(ctx, request, err, codeStatus)
+		}
+	case opPolicyGet:
+		if !request.managementOnly() || request.Policy != nil {
+			rejectInvalid(conn)
+			return
+		}
+		policy, err := h.GetPolicy(ctx)
+		response = wireResponse{OK: true, Policy: policy}
+		if err != nil {
+			response = failureResponse(ctx, request, err, codePolicy)
+		}
+	case opPolicyPreview, opPolicyApply:
+		if !request.managementOnly() || request.Policy == nil {
+			rejectInvalid(conn)
+			return
+		}
+		var preview *PolicyPreview
+		if request.Op == opPolicyPreview {
+			preview, err = h.PreviewPolicy(ctx, *request.Policy)
+		} else {
+			preview, err = h.ApplyPolicy(ctx, *request.Policy)
+		}
+		response = wireResponse{OK: true, Preview: preview}
+		if err != nil {
+			response = failureResponse(ctx, request, err, codePolicy)
+		}
+	default:
+		rejectInvalid(conn)
+		return
 	}
+
 	_ = conn.SetWriteDeadline(time.Now().Add(responseWriteTimeout))
 	if err := encodeResponse(conn, response); err != nil && !errors.Is(err, io.ErrClosedPipe) {
 		slog.Debug("storage agent response failed", "error", err)
 	}
+}
+
+func rejectInvalid(conn net.Conn) {
+	_ = conn.SetWriteDeadline(time.Now().Add(responseWriteTimeout))
+	_ = encodeResponse(conn, wireResponse{Error: codeInvalid})
+}
+
+func failureResponse(ctx context.Context, request wireRequest, err error, fallback string) wireResponse {
+	if ctx.Err() != nil {
+		return wireResponse{Error: "agent stopping"}
+	}
+	slog.Warn("storage agent request failed",
+		"op", request.Op,
+		"task", request.Task,
+		"backend", request.Backend,
+		"error", err)
+	return wireResponse{Error: errorCode(err, fallback)}
 }

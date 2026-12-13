@@ -54,7 +54,7 @@ func TestAuthAndForward(t *testing.T) {
 	if s.allows(9, 9) || s.allows(8, -100) || !s.allows(8, 8) {
 		t.Fatal("bad ACL")
 	}
-	m := &models.Message{From: &models.User{ID: 8}, ID: 111, Date: 123, Document: &models.Document{FileName: "big.mp4", FileSize: 1000000000}}
+	m := &models.Message{From: &models.User{ID: 8}, Chat: models.Chat{ID: 8, Type: models.ChatTypePrivate}, ID: 111, Date: 123, Document: &models.Document{FileName: "big.mp4", FileSize: 1000000000}}
 	src, e := s.forward(m)
 	must(t, e)
 	var x exported

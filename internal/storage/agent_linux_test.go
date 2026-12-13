@@ -489,24 +489,24 @@ func TestRevalidateDuringCopy(t *testing.T) {
 	}
 	defer agent.Close()
 	backend := &cfg.Backends[0]
-	before, err := agent.observeTarget(t.Context(), backend, 1, true, nil)
+	before, err := agent.observeTarget(t.Context(), cfg, backend, 1, true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer unix.Close(before.destFD)
-	if _, err = agent.observeTarget(t.Context(), backend, ^uint64(0), false, before); err == nil {
+	if _, err = agent.observeTarget(t.Context(), cfg, backend, ^uint64(0), false, before); err == nil {
 		t.Fatal("accepted insufficient free space")
 	}
 	if err = os.Rename(dest, dest+"-detached"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = agent.observeTarget(t.Context(), backend, 0, false, before); err == nil {
+	if _, err = agent.observeTarget(t.Context(), cfg, backend, 0, false, before); err == nil {
 		t.Fatal("removed mount accepted")
 	}
 	if err = os.MkdirAll(filepath.Join(dest, backend.Subdirectory), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = agent.observeTarget(t.Context(), backend, 0, false, before); err == nil {
+	if _, err = agent.observeTarget(t.Context(), cfg, backend, 0, false, before); err == nil {
 		t.Fatal("replacement directory accepted")
 	}
 	snapshot := targetEvidence{mountID: 32, volume: &volumeEvidence{number: 7, inode: 45}}

@@ -1,0 +1,194 @@
+package vault
+
+import (
+	"context"
+	"errors"
+	"github.com/go-telegram/bot"
+	"net/http"
+	"os"
+	"reflect"
+	"strings"
+	"televault/internal/storage"
+	"time"
+)
+
+type input struct {
+	Value, ID, State string
+	Offset           int
+	Settings         settings
+	Policy           storage.Policy
+}
+
+func (m *management) action(w http.ResponseWriter, r *http.Request) {
+	var in input
+	if !decode(w, r, &in) {
+		return
+	}
+	if !m.mu.TryLock() {
+		http.Error(w, "busy", 409)
+		return
+	}
+	defer m.mu.Unlock()
+	if m.ctx.Err() != nil {
+		http.Error(w, "busy", 503)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	op := strings.TrimPrefix(r.URL.Path, "/api/")
+	v, code := m.dispatch(ctx, op, in)
+	if code != "" {
+		m.info["Error"] = code
+		http.Error(w, code, 400)
+		return
+	}
+	reply(w, v)
+}
+func (m *management) dispatch(ctx context.Context, op string, in input) (any, string) {
+	var v any
+	var e error
+	group, method, _ := strings.Cut(op, "/")
+	switch group {
+	case "config":
+		return m.view(), ""
+	case "snapshot":
+		return m.snapshot(), ""
+	case "save", "rollback":
+		if m.loginFlow.active() {
+			return nil, "busy"
+		}
+		old := m.state.Current
+		if e = m.save(in.Settings, group == "rollback"); e != nil {
+			switch e.Error() {
+			case "conflict", "stage_busy":
+				return nil, e.Error()
+			}
+			return nil, "invalid"
+		}
+		// Advancing the wizard alone must not interrupt active downloads.
+		old.Revision, old.Step = m.state.Current.Revision, m.state.Current.Step
+		if !reflect.DeepEqual(old, m.state.Current) {
+			m.rebuild()
+		}
+		return m.view(), ""
+	case "stop":
+		state := m.state
+		state.Enabled = false
+		if m.persist(state) != nil {
+			return nil, "save"
+		}
+		m.stop()
+		return m.view(), ""
+	case "check", "start":
+		checks, ok := m.check(ctx)
+		if group == "check" {
+			return checks, ""
+		}
+		if !ok {
+			return nil, "incomplete"
+		}
+		state := m.state
+		state.Enabled = true
+		state.Current.Step = 10
+		if m.persist(state) != nil {
+			return nil, "save"
+		}
+		m.rebuild()
+		return m.view(), ""
+	case "tasks":
+		v, e = m.taskAction(ctx, method, in)
+		if e != nil {
+			return nil, string(ErrorCodeOf(e))
+		}
+	case "bot":
+		v, e = m.botTest(ctx)
+	case "telegram":
+		v, e = m.telegram(ctx, method, in)
+	case "proxy":
+		v, e = m.proxyAction(ctx, method, in)
+	case "storage":
+		switch method {
+		case "read":
+			v, e = storage.GetPolicy(ctx, m.s.Socket)
+		case "preview":
+			v, e = storage.PreviewPolicy(ctx, m.s.Socket, in.Policy)
+		case "apply":
+			var result *storage.PolicyPreview
+			result, e = storage.ApplyPolicy(ctx, m.s.Socket, in.Policy)
+			if e == nil && !result.Valid {
+				return nil, "storage"
+			}
+			v = result
+		default:
+			return nil, "invalid"
+		}
+		if e == nil && method != "preview" {
+			m.storageStatus(ctx)
+		}
+	default:
+		return nil, "invalid"
+	}
+	if e != nil {
+		return nil, group
+	}
+	return v, ""
+}
+func (m *management) storageStatus(ctx context.Context) bool {
+	report, e := storage.Status(ctx, m.s.Socket)
+	m.info["Storage"] = report
+	if e != nil {
+		return false
+	}
+	for _, b := range report.Backends {
+		if b.ID == m.s.Backend {
+			return b.ArchiveAllowed
+		}
+	}
+	return false
+}
+func (m *management) botTest(ctx context.Context) (any, error) {
+	_, token := m.secrets(m.state.Current)
+	if token == "" || m.proxyCheck(ctx) != nil {
+		return nil, errors.New("bot")
+	}
+	b, e := bot.New(token, bot.WithSkipGetMe(), bot.WithHTTPClient(20*time.Second, m.s.http))
+	if e != nil {
+		return nil, e
+	}
+	me, e := b.GetMe(ctx)
+	if e != nil {
+		return nil, e
+	}
+	return map[string]any{"Username": me.Username, "ID": me.ID}, nil
+}
+func (m *management) check(ctx context.Context) (map[string]bool, bool) {
+	s := m.s
+	checks := map[string]bool{"database": s.q.DB != nil, "storage": m.storageStatus(ctx)}
+	v, e := s.Version(ctx)
+	m.info["TDL"] = v
+	checks["tdl"] = e == nil
+	checks["proxy"] = m.proxyCheck(ctx) == nil
+	_, e = m.botTest(ctx)
+	checks["bot"] = e == nil
+	checks["telegram"] = false
+	if l := m.loginFlow.manager; l != nil && !m.loginFlow.active() {
+		status, e := l.Status()
+		checks["telegram"] = e == nil && status.State == "logged_in" && status.Account.ID == s.Owner && s.Owner > 0
+	}
+	checks["stage"] = false
+	if os.MkdirAll(s.Stage, 0700) == nil {
+		if f, e := os.CreateTemp(s.Stage, ".check-"); e == nil {
+			f.Close()
+			os.Remove(f.Name())
+			avail, e := free(s.Stage)
+			n, err := usage(s.Stage)
+			checks["stage"] = e == nil && err == nil && avail > s.ReserveBytes && n < s.MaxBytes
+		}
+	}
+	for _, ok := range checks {
+		if !ok {
+			return checks, false
+		}
+	}
+	return checks, true
+}

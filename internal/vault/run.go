@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/go-telegram/bot"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -57,7 +58,8 @@ func (c Config) Run(ctx context.Context, args []string) error {
 			if len(args) != 2 {
 				return invalid
 			}
-			if probe(ctx, c.httpClient()) != nil {
+			key, err := secret(c.APISecret)
+			if err != nil || proxy.New(c.WebAPI, key).Check(ctx, c.Socks) != nil || probe(ctx, c.httpClient()) != nil {
 				return errors.New("SOCKS5 probe failed")
 			}
 			return c.Login(ctx, args[1])
@@ -80,6 +82,9 @@ func (c Config) Run(ctx context.Context, args []string) error {
 		if !strings.HasPrefix(u, "https://") || s.api.Subscribe(ctx, u) != nil {
 			return errors.New("subscription failed")
 		}
+		if s.health(ctx) != nil {
+			return errors.New("subscription imported; select and verify a node")
+		}
 		return nil
 	case "nodes":
 		v, e := s.nodes(ctx)
@@ -91,6 +96,9 @@ func (c Config) Run(ctx context.Context, args []string) error {
 	case "switch":
 		if len(args) != 2 || s.api.Switch(ctx, args[1]) != nil {
 			return errors.New("node switch failed")
+		}
+		if s.health(ctx) != nil {
+			return errors.New("node verification failed")
 		}
 		return nil
 	case "health":
@@ -115,11 +123,32 @@ func (c Config) Run(ctx context.Context, args []string) error {
 		return e
 	}
 	defer s.q.Close()
-	b, e := bot.New(token, bot.WithSkipGetMe(), bot.WithHTTPClient(30*time.Second, s.http), bot.WithNotAsyncHandlers(), bot.WithDefaultHandler(s.handle), bot.WithErrorsHandler(func(error) { slog.Warn("bot polling failed") }))
+	if err := s.prepareBot(token); err != nil {
+		return err
+	}
+	return s.runBot(ctx, v, func(string) {})
+}
+
+// Block new Bot API requests while the monitor has revoked connectivity.
+type verifiedBotClient struct{ s *service }
+
+func (c verifiedBotClient) Do(r *http.Request) (*http.Response, error) {
+	if !c.s.online.Load() {
+		wait(r.Context(), time.Second)
+		return nil, errors.New("proxy offline")
+	}
+	return c.s.http.Do(r)
+}
+func (s *service) prepareBot(token string) error {
+	b, e := bot.New(token, bot.WithSkipGetMe(), bot.WithHTTPClient(30*time.Second, verifiedBotClient{s}), bot.WithNotAsyncHandlers(), bot.WithDefaultHandler(s.handle), bot.WithErrorsHandler(func(error) { slog.Warn("bot polling failed") }))
 	if e != nil {
 		return errors.New("bot initialization failed")
 	}
 	s.bot = b
+	return nil
+}
+func (s *service) runBot(ctx context.Context, v string, ready func(string)) error {
+	b := s.bot
 	ctx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
 	defer func() { cancel(); wg.Wait() }()
@@ -130,6 +159,7 @@ func (c Config) Run(ctx context.Context, args []string) error {
 			me, err := b.GetMe(ctx)
 			if err == nil {
 				s.username = me.Username
+				ready(me.Username)
 				break
 			}
 			slog.Warn("check bot token or proxy")

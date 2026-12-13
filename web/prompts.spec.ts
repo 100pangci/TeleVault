@@ -1,0 +1,54 @@
+import { test, expect } from "@playwright/test";
+import { spawn, execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+
+const exe = join(
+  mkdtempSync(join(tmpdir(), "tv-prompt-")),
+  process.platform === "win32" ? "prompts.exe" : "prompts",
+);
+test.beforeAll(() => {
+  test.setTimeout(120000);
+  execFileSync("go", ["test", "-c", "-o", exe, "../internal/vault"]);
+});
+for (const mode of ["code", "qr"])
+  test(`Telegram ${mode}: resume a pending sign-in`, async ({ page }) => {
+    const child = spawn(exe, ["-test.run=^TestBrowserPromptServer$"], {
+      env: { ...process.env, TV_TEST_PROMPT: mode },
+    });
+    try {
+      const lines = createInterface({ input: child.stdout });
+      const url = (await lines[Symbol.asyncIterator]().next()).value as string;
+      expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+      await page.goto(url);
+      await page.getByLabel("Language").selectOption("en");
+      await page.locator(".access input").fill(randomUUID());
+      await page.locator(".access button").click();
+      if (mode === "qr") {
+        await expect(page.getByAltText("Telegram QR")).toBeVisible();
+        await page.getByRole("button", { name: "Cancel", exact: true }).click();
+        await expect(page.getByAltText("Telegram QR")).not.toBeVisible();
+        return;
+      }
+      for (const [name, value] of [
+        ["Phone with country code", "+15551234567"],
+        ["Verification code", "193641"],
+        ["Two-step verification", randomUUID()],
+      ]) {
+        await page.getByLabel(name).fill(value);
+        await page
+          .getByRole("button", { name: "Confirm", exact: true })
+          .click();
+      }
+      await expect(page.locator("section")).toContainText("browser_test");
+      await page.getByRole("button", { name: "Authorized users" }).click();
+      await page.getByRole("button", { name: "Detect account" }).click();
+      await expect(page.getByLabel("Owner ID")).toHaveValue("4242");
+    } finally {
+      await page.close();
+      child.stdin.end();
+    }
+  });

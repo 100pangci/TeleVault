@@ -6,10 +6,12 @@ Use a disposable group and credentials. Only the operator mounts and unmounts vo
 
 | Command | Scope / 范围 |
 | --- | --- |
+| `(cd web && npm ci && npm run build)` | Compile the embedded Vue bundle. `go test` and `go build` use `web/dist`; the repository only commits `web/dist/placeholder`. 构建嵌入资源。 |
 | `go test ./...` | Platform tests. Linux additionally runs the local agent, restricted socket and an artificial download subprocess. 普通测试不登录 Telegram。 |
 | `TDL_TEST_BINARY=/absolute/path/to/tdl go test -count=1 -run TestOfficialCLI ./internal/vault` | Pinned executable version, help and mutually exclusive flags only. 不执行下载。 |
 | `bash scripts/ci-webapi.sh` | Linux Docker, throwaway WebAPI with synthetic local subscription and no public networking. 不指向已有节点库。 |
-| `bash tests/smoke/live.sh` | Installed Podman service, rootless and SELinux checks, internal network, WebAPI, Telegram over SOCKS, agent response. |
+| `podman run --rm -d --network none -p 127.0.0.1:18080:8080 televault:dev` | Zero-config startup: the web interface answers without a config file or proxy. 检查 `/api/session` 返回 `Create:true`。 |
+| `bash tests/smoke/live.sh` | Installed Podman service, rootless and SELinux checks, internal network, web endpoint, WebAPI, Telegram over SOCKS, agent response. |
 | `bash tests/smoke/live.sh forward` | Owner submits a permitted >20 MiB document; enter job ID. Checks that a large file and receipt are recorded. 需登录真实账号。 |
 | `bash tests/smoke/rotation.sh` | Operator supplies numbered volumes and documents; waits for old-volume refusal, successful retry, checks final digest, then requires refusal after the next volume appears. |
 

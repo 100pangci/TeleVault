@@ -90,6 +90,32 @@ type plan struct {
 	Messages []item `json:"messages"`
 }
 
+func (s Source) matchForward(botID int64, m message) bool {
+	f := s.Forward
+	if f == nil || botID != f.BotID || !m.Raw.Out || m.Date != f.Date || m.Text != f.Caption {
+		return false
+	}
+	if f.Photo {
+		return len(m.Raw.Media.Photo) > 0 && string(m.Raw.Media.Photo) != "null"
+	}
+	size := m.Raw.Media.Document.Size
+	if size <= 0 {
+		return false
+	}
+	// Bot API metadata for large files is optional. Match every field that is
+	// available and require the unique match enforced by selectMedia.
+	if f.Size > 0 && size != f.Size {
+		return false
+	}
+	if f.Name != "" && m.File != f.Name {
+		return false
+	}
+	if f.Size <= 0 && f.Name == "" {
+		return false
+	}
+	return true
+}
+
 func (s Source) selectMedia(x exported) (plan, error) {
 	p := plan{ID: x.ID}
 	if x.ID == 0 || len(x.Messages) > 10000 {
@@ -107,7 +133,11 @@ func (s Source) selectMedia(x exported) (plan, error) {
 		}
 	}
 	for _, m := range x.Messages {
-		if m.Raw == nil || m.Raw.Noforwards || m.ID < 1 || m.File == "" {
+		if m.Raw == nil || m.Raw.Noforwards || m.ID < 1 {
+			continue
+		}
+		// A photo forward may not expose a file name in the export.
+		if m.File == "" && !(s.Forward != nil && s.Forward.Photo) {
 			continue
 		}
 		if s.Album && group != m.Raw.GroupedID {
@@ -120,17 +150,8 @@ func (s Source) selectMedia(x exported) (plan, error) {
 			continue
 		}
 		size := m.Raw.Media.Document.Size
-		if f := s.Forward; f != nil {
-			if x.ID != f.BotID || !m.Raw.Out || m.Date != f.Date || m.Text != f.Caption {
-				continue
-			}
-			if f.Photo {
-				if len(m.Raw.Media.Photo) == 0 || string(m.Raw.Media.Photo) == "null" {
-					continue
-				}
-			} else if size != f.Size || size <= 0 || f.Name != "" && m.File != f.Name {
-				continue
-			}
+		if s.Forward != nil && !s.matchForward(x.ID, m) {
+			continue
 		}
 		p.Messages = append(p.Messages, item{m.ID, m.File, "message", size})
 	}

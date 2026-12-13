@@ -15,8 +15,22 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build the web bundle
+        working-directory: web
+        run: npm ci --no-audit --no-fund && npm run build
+      - name: Install the Playwright browser
+        working-directory: web
+        run: npx playwright install --with-deps chromium
+      - name: Run the web tests
+        working-directory: web
+        run: npm test
       - run: go mod verify && go vet ./...
-      - run: test -z "$(gofmt -l cmd internal)"
+      - run: test -z "$(gofmt -l cmd internal web)"
       - run: bash scripts/fetch-tdl.sh "$RUNNER_TEMP/tdl"
       - run: TDL_TEST_BINARY="$RUNNER_TEMP/tdl/tdl" go test -race -count=1 -timeout 8m ./...
       - run: |
@@ -26,7 +40,26 @@ jobs:
       - run: bash scripts/upstream.sh
       - run: bash scripts/ci-webapi.sh
       - run: docker build -f Containerfile -t televault:check .
-      - run: docker run --rm --network none -v "$RUNNER_TEMP/test.toml:/etc/televault/config.toml:ro" televault:check check
+      - name: Check the config-file CLI
+        run: docker run --rm --network none -v "$RUNNER_TEMP/test.toml:/etc/televault/config.toml:ro" televault:check check
+      - name: Check zero-config startup and web serving
+        run: |
+          docker network create --internal televault-ci >/dev/null
+          docker run -d --name televault-zero --network televault-ci -p 127.0.0.1:18080:8080 televault:check
+          trap 'docker rm -f televault-zero >/dev/null 2>&1 || true; docker network rm televault-ci >/dev/null 2>&1 || true' EXIT
+          ready=false
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18080/api/session >"$RUNNER_TEMP/session.json"; then
+              ready=true
+              break
+            fi
+            sleep 1
+          done
+          $ready
+          grep -q '"Create":true' "$RUNNER_TEMP/session.json"
+          docker rm -f televault-zero
+          docker network rm televault-ci
+          trap - EXIT
       - uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: televault:check
@@ -72,6 +105,8 @@ jobs:
           file: Containerfile
           platforms: linux/amd64,linux/arm64
           build-args: VERSION=${{ github.ref_name }}
-          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
           push: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
-          tags: ${{ steps.image.outputs.repo }}:${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
+          tags: ${{ steps.image.outputs.repo }}:${{ github.ref_type == 'tag' && github.ref_name || github.sha }}${{ github.ref_type == 'tag' && format(',{0}:latest', steps.image.outputs.repo) || '' }}

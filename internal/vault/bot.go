@@ -3,6 +3,7 @@ package vault
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
@@ -12,119 +13,182 @@ import (
 	"time"
 )
 
-const help = `TeleVault · 发送消息链接，每行一个，最多 10 条。主账号可直接转发文件。
-/album 消息链接
-/history 群组或话题链接 起始ID 结束ID [mp4,jpg]
-日期也可用 YYYY-MM-DD（UTC）
-/queue /status /storage /flush /node
-/pause /resume /cancel 后接任务 ID`
-
-func buttons(j job) *models.InlineKeyboardMarkup {
+func buttons(j job, lang Lang) *models.InlineKeyboardMarkup {
 	var keys []models.InlineKeyboardButton
 	add := func(label, action string) {
 		keys = append(keys, models.InlineKeyboardButton{Text: label, CallbackData: action + " " + j.ID})
 	}
 	switch j.State {
-	case "CONFIRM":
-		add("确认范围", "confirm")
-	case "PAUSED":
-		add("恢复", "resume")
-	case "QUEUED", "RESOLVING", "DOWNLOADING", "RETRY_WAIT":
-		add("暂停", "pause")
+	case StateConfirm:
+		add(text(lang, "button_confirm"), string(ActionConfirm))
+		add(text(lang, "button_cancel"), string(ActionCancel))
+	case StateQueued, StateResolving, StateDownloading, StateRetryWait:
+		add(text(lang, "button_pause"), string(ActionPause))
+		add(text(lang, "button_cancel"), string(ActionCancel))
+	case StatePaused:
+		add(text(lang, "button_resume"), string(ActionResume))
+		add(text(lang, "button_cancel"), string(ActionCancel))
+	case StateFailed, StateCancelled:
+		add(text(lang, "button_retry"), string(ActionRetry))
+		if !j.Cleaned && !j.Cleaning {
+			add(text(lang, "button_clean"), "clean")
+		}
+	case StateStaged, StateWaitingVolume:
+		add(text(lang, "button_archive"), string(ActionArchive))
 	}
 	if len(keys) == 0 {
 		return nil
 	}
-	add("取消", "cancel")
 	return &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{keys}}
 }
-func summary(j job, speed int64) string {
-	text := fmt.Sprintf("%s\n%s · %.2f MiB", j.ID, j.State, float64(j.Bytes)/(1<<20))
-	if j.Total > 0 {
-		text += fmt.Sprintf(" / %.2f MiB", float64(j.Total)/(1<<20))
+
+func (s *service) submit(ctx context.Context, user int64, src Source, confirm bool, lang Lang) error {
+	t, e := s.Submit(ctx, user, src, confirm)
+	if e != nil {
+		return e
 	}
-	if speed > 0 {
-		text += fmt.Sprintf(" · %.2f MiB/s", float64(speed)/(1<<20))
-		if j.Total > j.Bytes {
-			text += fmt.Sprintf(" · ETA %ds", (j.Total-j.Bytes)/speed)
-		}
+	j, e := s.q.get(t.ID)
+	if e != nil {
+		return e
 	}
-	if j.State == "CONFIRM" {
-		a := j.Source
-		text += fmt.Sprintf("\n%s topic=%d %s %d–%d %s", a.Peer, a.Topic, a.Mode, a.First, a.Last, a.Extensions)
+	if s.bot == nil {
+		return nil
 	}
-	return text
+	sendCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	m, e := s.bot.SendMessage(sendCtx, &bot.SendMessageParams{
+		ChatID:      user,
+		Text:        describe(taskFrom(j, nil, 0, 0, 0), lang, false),
+		ReplyMarkup: buttons(j, lang),
+	})
+	if e != nil {
+		return nil // the durable task remains available in /tasks
+	}
+	_, e = s.q.Exec(`UPDATE jobs SET msg=? WHERE id=?`, m.ID, j.ID)
+	return e
 }
-func (s *service) notify(ctx context.Context, j job, speed int64) {
+
+func (s *service) notify(ctx context.Context, j job) {
+	if s.q.DB == nil || s.bot == nil || j.ID == "" {
+		return
+	}
 	j, e := s.q.get(j.ID)
 	if e != nil || j.Msg == 0 || !slices.Contains(s.Users, j.User) {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	lang := s.userLang(ctx, j.User)
+	nctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
-	_, _ = s.bot.EditMessageText(ctx, &bot.EditMessageTextParams{ChatID: j.User, MessageID: j.Msg, Text: summary(j, speed), ReplyMarkup: buttons(j)})
+	_, _ = s.bot.EditMessageText(nctx, &bot.EditMessageTextParams{
+		ChatID:      j.User,
+		MessageID:   j.Msg,
+		Text:        describe(taskFrom(j, nil, 0, 0, 0), lang, false),
+		ReplyMarkup: buttons(j, lang),
+	})
 }
-func (s *service) submit(ctx context.Context, user int64, src Source, confirm bool) error {
-	j, e := s.q.add(user, s.Backend, src, confirm)
-	if e != nil {
-		return e
-	}
-	m, e := s.bot.SendMessage(ctx, &bot.SendMessageParams{ChatID: user, Text: summary(j, 0), ReplyMarkup: buttons(j)})
-	if e != nil {
-		return e
-	}
-	_, e = s.q.Exec(`UPDATE jobs SET msg=? WHERE id=?`, m.ID, j.ID)
-	if current, err := s.q.get(j.ID); err == nil && current.State != j.State {
-		s.notify(ctx, current, 0)
-	}
-	return e
-}
+
 func (s *service) forward(m *models.Message) (Source, error) {
-	if m.From == nil || m.From.ID != s.Owner || m.HasProtectedContent || m.Date <= 0 {
-		return Source{}, invalid
+	if m == nil || m.From == nil {
+		return Source{}, fail(CodeForward, errForward)
+	}
+	if m.From.ID != s.Owner || m.Chat.ID != s.Owner || m.Chat.Type != models.ChatTypePrivate {
+		return Source{}, fail(CodeUnauthorized, errUnauthorized)
+	}
+	if s.bot == nil || s.username == "" {
+		return Source{}, fail(CodeInternal, errors.New("bot identity unavailable"))
+	}
+	if m.ID <= 0 || m.Date <= 0 || m.EditDate != 0 || m.HasProtectedContent || m.ViaBot != nil || m.SenderChat != nil {
+		return Source{}, fail(CodeForward, errForward)
 	}
 	f := &Forward{BotID: s.bot.ID(), Date: m.Date, Update: m.ID, Caption: m.Caption}
 	switch {
 	case m.Document != nil:
-		f.Name = m.Document.FileName
-		f.Size = m.Document.FileSize
+		f.Name, f.Size = m.Document.FileName, m.Document.FileSize
 	case m.Video != nil:
-		f.Name = m.Video.FileName
-		f.Size = m.Video.FileSize
+		f.Name, f.Size = m.Video.FileName, m.Video.FileSize
+	case m.Animation != nil:
+		f.Name, f.Size = m.Animation.FileName, m.Animation.FileSize
+	case m.Audio != nil:
+		f.Name, f.Size = m.Audio.FileName, m.Audio.FileSize
+	case m.Voice != nil:
+		f.Size = m.Voice.FileSize
+	case m.VideoNote != nil:
+		f.Size = int64(m.VideoNote.FileSize)
 	case len(m.Photo) > 0:
 		f.Photo = true
-	case m.Audio != nil:
-		f.Name = m.Audio.FileName
-		f.Size = m.Audio.FileSize
 	default:
-		return Source{}, invalid
+		return Source{}, fail(CodeForward, errForward)
+	}
+	if f.Size < 0 {
+		return Source{}, fail(CodeForward, errForward)
+	}
+	if s.MaxBytes > 0 && f.Size > s.MaxBytes {
+		return Source{}, fail(CodeTooLarge, errTooLarge)
+	}
+	// Bot API file_size and file_name are both optional. A large file with no
+	// usable metadata cannot be correlated safely, so reject it early.
+	if !f.Photo && f.Size <= 0 && f.Name == "" {
+		return Source{}, fail(CodeForward, errForward)
 	}
 	return Source{Peer: s.username, Mode: "time", First: m.Date - 1, Last: m.Date + 1, Forward: f}, nil
 }
+
 func (c Config) allows(user, chat int64) bool {
 	return user > 0 && user == chat && slices.Contains(c.Users, user)
 }
+
+func errorText(lang Lang, err error) string {
+	code := ErrorCodeOf(err)
+	if code == "" {
+		code = CodeInternal
+	}
+	return code.Message(lang)
+}
+
+func okText(lang Lang, action TaskAction, id string) string {
+	key := map[TaskAction]string{
+		ActionConfirm: "ok_confirm",
+		ActionPause:   "ok_pause",
+		ActionResume:  "ok_resume",
+		ActionCancel:  "ok_cancel",
+		ActionRetry:   "ok_retry",
+		ActionArchive: "ok_archive",
+	}[action]
+	if key == "" {
+		return id
+	}
+	return text(lang, key, id)
+}
+
 func (s *service) handle(ctx context.Context, b *bot.Bot, u *models.Update) {
+	if s.q.DB == nil {
+		return
+	}
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	m := u.Message
 	var user int64
-	var text string
+	var code, textInput string
+	callback := false
 	if cb := u.CallbackQuery; cb != nil {
-		m = cb.Message.Message
+		callback = true
 		user = cb.From.ID
+		code = cb.From.LanguageCode
+		m = cb.Message.Message
 		if m == nil || !s.allows(user, m.Chat.ID) || m.From == nil || m.From.ID != b.ID() {
+			_, _ = b.AnswerCallbackQuery(ctx, &bot.AnswerCallbackQueryParams{CallbackQueryID: cb.ID})
 			return
 		}
-		text = "/" + cb.Data
-		_, _ = b.AnswerCallbackQuery(ctx, &bot.AnswerCallbackQueryParams{CallbackQueryID: cb.ID})
+		textInput = "/" + cb.Data
 	} else {
 		if m == nil || m.From == nil || !s.allows(m.From.ID, m.Chat.ID) {
 			return
 		}
 		user = m.From.ID
-		text = strings.TrimSpace(m.Text)
+		code = m.From.LanguageCode
+		textInput = strings.TrimSpace(m.Text)
 	}
+	lang := s.resolveLang(ctx, user, code)
 	answer := func(txt string) {
 		if txt == "" {
 			txt = "—"
@@ -132,50 +196,97 @@ func (s *service) handle(ctx context.Context, b *bot.Bot, u *models.Update) {
 		r := []rune(txt)
 		_, _ = b.SendMessage(ctx, &bot.SendMessageParams{ChatID: user, Text: string(r[:min(len(r), 3500)])})
 	}
+	notice := ""
 	run := func() error {
-		if text == "" {
+		if textInput == "" {
 			src, e := s.forward(m)
 			if e != nil {
 				return e
 			}
-			return s.submit(ctx, user, src, false)
+			return s.submit(ctx, user, src, false, lang)
 		}
-		cmd, arg, _ := strings.Cut(text, " ")
+		cmd, arg, _ := strings.Cut(textInput, " ")
 		arg = strings.TrimSpace(arg)
 		switch cmd {
-		case "/help", "/start", "/settings":
-			answer(help)
-		case "/queue":
-			v, e := s.q.pending(user)
+		case "/help", "/start":
+			answer(text(lang, "help"))
+		case "/settings":
+			answer(text(lang, "lang_current", langName(lang)) + "\n" + text(lang, "lang_usage"))
+		case "/language", "/lang":
+			if arg == "" {
+				answer(text(lang, "lang_current", langName(lang)) + "\n" + text(lang, "lang_usage"))
+				return nil
+			}
+			l, ok := ParseLanguage(arg)
+			if !ok {
+				return fail(CodeInvalid, invalid)
+			}
+			if e := s.q.setLang(ctx, user, l); e != nil {
+				return e
+			}
+			lang = l
+			answer(text(lang, "lang_set"))
+		case "/queue", "/tasks":
+			var states []State
+			if arg != "" {
+				var e error
+				states, e = ParseStates(arg)
+				if e != nil {
+					return e
+				}
+			}
+			tasks, e := s.List(ctx, TaskFilter{User: user, States: states, Limit: 20})
 			if e != nil {
 				return e
 			}
-			answer(v)
+			if len(tasks) == 0 {
+				answer(text(lang, "queue_empty"))
+				return nil
+			}
+			var out strings.Builder
+			for _, t := range tasks {
+				out.WriteString(brief(t, lang))
+				out.WriteByte('\n')
+			}
+			answer(out.String())
+		case "/task":
+			if arg == "" {
+				return fail(CodeInvalid, invalid)
+			}
+			t, e := s.Get(ctx, user, arg)
+			if e != nil {
+				return e
+			}
+			answer(describe(t, lang, true))
 		case "/status":
 			n, e := usage(s.Stage)
 			if e != nil {
 				return e
 			}
-			node, err := s.api.Current(ctx)
-			if err != nil {
-				node = "?"
+			node := "?"
+			if s.api != nil {
+				if v, err := s.api.Current(ctx); err == nil {
+					node = v
+				}
 			}
-			answer(fmt.Sprintf("tdl %s · proxy=%t · %s\nstaging %.2f / %.2f GiB", supported, s.online.Load(), node, float64(n)/(1<<30), float64(s.MaxBytes)/(1<<30)))
+			answer(text(lang, "status", supported, s.online.Load(), node, formatBytes(n), formatBytes(s.MaxBytes)))
 		case "/storage":
 			v, e := storage.Call(ctx, s.Socket, storage.Request{Backend: s.Backend})
 			if e != nil {
 				return e
 			}
-			answer(v)
+			answer(text(lang, "storage_report", v))
 		case "/flush":
-			_, e := s.q.Exec("UPDATE jobs SET due=0 WHERE state='WAITING_FOR_VOLUME'")
-			if e != nil {
+			if _, e := s.q.Exec("UPDATE jobs SET due=0,updated=unixepoch() WHERE state='WAITING_FOR_VOLUME'"); e != nil {
 				return e
 			}
-			answer("已触发归档检查")
+			answer(text(lang, "flush_done"))
 		case "/node":
 			if user != s.Owner {
-				return invalid
+				return fail(CodeUnauthorized, errUnauthorized)
+			}
+			if s.api == nil || s.http == nil {
+				return fail(CodeInternal, errors.New("proxy unavailable"))
 			}
 			if arg == "" {
 				v, e := s.nodes(ctx)
@@ -190,45 +301,86 @@ func (s *service) handle(ctx context.Context, b *bot.Bot, u *models.Update) {
 				return e
 			}
 			s.http.CloseIdleConnections()
-			answer("节点已切换，等待代理检查")
-		case "/confirm", "/pause", "/resume", "/cancel":
-			if e := s.q.control(user, arg, cmd[1:]); e != nil {
+			// Re-validate immediately instead of waiting for the next monitor
+			// tick; the monitor still retries if the core is still applying.
+			if e := s.health(ctx); e != nil {
+				answer(text(lang, "node_switched"))
+				return nil
+			}
+			s.online.Store(true)
+			answer(text(lang, "node_verified"))
+		case "/confirm", "/pause", "/resume", "/cancel", "/retry", "/archive":
+			action := map[string]TaskAction{
+				"/confirm": ActionConfirm,
+				"/pause":   ActionPause,
+				"/resume":  ActionResume,
+				"/cancel":  ActionCancel,
+				"/retry":   ActionRetry,
+				"/archive": ActionArchive,
+			}[cmd]
+			if arg == "" {
+				return fail(CodeInvalid, invalid)
+			}
+			t, e := s.Control(ctx, user, arg, action)
+			if e != nil {
 				return e
 			}
-			if cmd == "/pause" || cmd == "/cancel" {
-				s.interrupt(arg)
+			notice = okText(lang, action, t.ID)
+		case "/clean":
+			ids := strings.Fields(arg)
+			if len(ids) == 0 {
+				return fail(CodeInvalid, invalid)
 			}
-			s.notify(ctx, job{ID: arg}, 0)
+			res, e := s.Clean(ctx, user, ids)
+			if e != nil {
+				return e
+			}
+			notice = text(lang, "ok_clean", res.Tasks, res.Files, formatBytes(res.Bytes))
 		case "/album", "/history":
-			src, e := parse(arg, cmd == "/history")
+			src, e := ParseSource(arg, cmd == "/history")
 			if e != nil {
 				return e
 			}
 			src.Album = cmd == "/album"
-			return s.submit(ctx, user, src, !src.Album)
+			return s.submit(ctx, user, src, !src.Album, lang)
 		default:
-			links := strings.Fields(text)
-			if len(links) > 10 {
-				return invalid
-			}
-			var sources []Source
-			for _, l := range links {
-				src, e := parse(l, false)
-				if e != nil {
-					return e
-				}
-				sources = append(sources, src)
+			sources, e := ParseLinks(textInput)
+			if e != nil {
+				return e
 			}
 			for _, src := range sources {
-				if e := s.submit(ctx, user, src, false); e != nil {
+				if e := s.submit(ctx, user, src, false, lang); e != nil {
 					return e
 				}
 			}
 		}
 		return nil
 	}
-	if run() != nil {
-		answer("无法执行。请检查权限、参数、代理或存储状态。/help")
+	err := run()
+	if callback {
+		txt := notice
+		alert := false
+		if err != nil {
+			txt = errorText(lang, err)
+			alert = true
+		}
+		if txt == "" {
+			txt = "—"
+		}
+		r := []rune(txt)
+		_, _ = b.AnswerCallbackQuery(ctx, &bot.AnswerCallbackQueryParams{
+			CallbackQueryID: u.CallbackQuery.ID,
+			Text:            string(r[:min(len(r), 190)]),
+			ShowAlert:       alert,
+		})
+		return
+	}
+	if err != nil {
+		answer(errorText(lang, err))
+		return
+	}
+	if notice != "" {
+		answer(notice)
 	}
 }
 

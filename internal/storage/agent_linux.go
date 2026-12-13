@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"path/filepath"
 	"sync"
 
 	"golang.org/x/sys/unix"
@@ -21,7 +22,11 @@ type taskLock struct {
 // credentials and only touches the configured staging, state and backend
 // directories.
 type Agent struct {
+	configMu   sync.RWMutex
 	config     *Config
+	configPath string
+	allowed    []AllowedTarget
+	applyMu    sync.Mutex
 	stagingFD  int
 	receiptsFD int
 	closeOnce  sync.Once
@@ -55,10 +60,44 @@ func OpenAgent(config *Config) (*Agent, error) {
 	}
 	return &Agent{
 		config:     config,
+		allowed:    allowedTargetsFromConfig(config),
 		stagingFD:  stagingFD,
 		receiptsFD: receiptsFD,
 		locks:      make(map[string]*taskLock),
 	}, nil
+}
+
+// OpenAgentFile loads a host configuration and remembers its path so that
+// policy updates can atomically replace it and the running agent can reload.
+// The startup backend destinations become the allowlist for all later policy
+// changes; adding a new destination requires editing the host file and
+// restarting the service.
+func OpenAgentFile(filename string) (*Agent, error) {
+	if !filepath.IsAbs(filename) || filepath.Clean(filename) != filename {
+		return nil, errors.New("storage: config path must be a normalized absolute path")
+	}
+	config, err := LoadConfig(filename)
+	if err != nil {
+		return nil, err
+	}
+	agent, err := OpenAgent(config)
+	if err != nil {
+		return nil, err
+	}
+	agent.configPath = filename
+	return agent, nil
+}
+
+func (a *Agent) currentConfig() *Config {
+	a.configMu.RLock()
+	defer a.configMu.RUnlock()
+	return a.config
+}
+
+func (a *Agent) setConfig(config *Config) {
+	a.configMu.Lock()
+	a.config = config
+	a.configMu.Unlock()
 }
 
 // Close releases the pinned directory handles. It is safe to call more than
@@ -109,8 +148,9 @@ func (a *Agent) Handle(ctx context.Context, request Request) (string, error) {
 	if err := request.Validate(); err != nil {
 		return "", coded(codeInvalid, err)
 	}
+	config := a.currentConfig()
 	if !request.archive() {
-		return a.status(ctx, request)
+		return a.status(ctx, config, request)
 	}
 	unlock := a.lockTask(request.Task)
 	defer unlock()
@@ -124,23 +164,23 @@ func (a *Agent) Handle(ctx context.Context, request Request) (string, error) {
 		return string(data), nil
 	}
 
-	backend, present := a.config.backend(request.Backend)
+	backend, present := config.backend(request.Backend)
 	if !present {
 		return "", coded(codeUnknown, errors.New("unknown backend"))
 	}
-	return a.archive(ctx, backend, request)
+	return a.archive(ctx, config, backend, request)
 }
 
-func (a *Agent) status(ctx context.Context, request Request) (string, error) {
+func (a *Agent) status(ctx context.Context, config *Config, request Request) (string, error) {
 	if request.Task == "" {
 		if request.Backend == "" {
 			return statusReady, nil
 		}
-		backend, present := a.config.backend(request.Backend)
+		backend, present := config.backend(request.Backend)
 		if !present {
 			return "", coded(codeUnknown, errors.New("unknown backend"))
 		}
-		return a.backendStatus(ctx, backend), nil
+		return a.backendStatus(ctx, config, backend), nil
 	}
 	receipts, err := a.loadTaskReceipts(request.Task)
 	if err != nil {
@@ -154,7 +194,7 @@ func (a *Agent) status(ctx context.Context, request Request) (string, error) {
 	return statusUnknown, nil
 }
 
-func (a *Agent) archive(ctx context.Context, backend *Backend, request Request) (string, error) {
+func (a *Agent) archive(ctx context.Context, config *Config, backend *Backend, request Request) (string, error) {
 	source, err := openSource(a.stagingFD, request)
 	if err != nil {
 		return "", coded(codeSource, err)
@@ -165,7 +205,7 @@ func (a *Agent) archive(ctx context.Context, backend *Backend, request Request) 
 	if err != nil {
 		return "", coded(codeInvalid, err)
 	}
-	prepared, err := a.observeTarget(ctx, backend, required, true, nil)
+	prepared, err := a.observeTarget(ctx, config, backend, required, true, nil)
 	if err != nil {
 		return "", coded(codeUnavailable, err)
 	}
@@ -191,7 +231,7 @@ func (a *Agent) archive(ctx context.Context, backend *Backend, request Request) 
 	}
 	// Prepare and commit each obtain fresh mount information and rescan the
 	// volume directory. A changed newest volume or remount aborts the commit.
-	committed, err := a.observeTarget(ctx, backend, uint64(backend.ReserveBytes), false, prepared)
+	committed, err := a.observeTarget(ctx, config, backend, uint64(backend.ReserveBytes), false, prepared)
 	if err != nil {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
@@ -245,8 +285,26 @@ func (a *Agent) archive(ctx context.Context, backend *Backend, request Request) 
 	return stored, nil
 }
 
-// Config exposes the immutable policy used by this agent.
-func (a *Agent) Config() *Config { return a.config }
+// Config exposes the immutable policy snapshot used by this agent. A policy
+// update swaps the pointer; the returned value stays valid for its holder.
+func (a *Agent) Config() *Config { return a.currentConfig() }
+
+// Status returns a live, read-only view of every configured backend.
+func (a *Agent) Status(ctx context.Context) (*StatusReport, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return InspectConfig(ctx, a.currentConfig())
+}
+
+// GetPolicy returns the current editable policy and the destinations that the
+// host configuration authorized at startup.
+func (a *Agent) GetPolicy(ctx context.Context) (*PolicyView, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return policyViewFromConfig(a.currentConfig(), a.allowed), nil
+}
 
 // Ping reports whether the pinned staging and receipt handles still refer to
 // directories. It is used by callers that need to verify a live agent without

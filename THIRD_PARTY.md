@@ -13,6 +13,12 @@ the following upstream source trees:
 - v2rayN 8.0.5 (including `v2rayN.WebAPI`):
   <https://github.com/2dust/v2rayN>
 
+## Embedded WebUI
+
+The Vue 3 runtime and Lucide icons are bundled with the application. Vite
+collects their license texts in `web/dist/licenses.md` during the frontend
+build. The embedded server exposes that file at `/licenses.md`.
+
 ## Scope and license collection
 
 The TeleVault OCI image ships the statically linked Go executable.

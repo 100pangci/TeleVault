@@ -40,6 +40,142 @@ func Call(ctx context.Context, socket string, r Request) (string, error)
 
 Agent 从暂存区根目录开始，用 `O_NOFOLLOW` 逐级打开任务目录和文件，拒绝符号链接、非普通文件以及大小不符的对象。
 
+## 可视化配置与策略管理
+
+应用侧通过同一受限 Socket 使用以下跨平台 Go 接口。所有类型都带稳定的 JSON 标签，WebUI 可以直接使用 JSON 响应。
+
+```go
+func Status(ctx context.Context, socket string) (*StatusReport, error)
+func GetPolicy(ctx context.Context, socket string) (*PolicyView, error)
+func PreviewPolicy(ctx context.Context, socket string, candidate Policy) (*PolicyPreview, error)
+func ApplyPolicy(ctx context.Context, socket string, candidate Policy) (*PolicyPreview, error)
+
+type Policy struct {
+    Backends []PolicyBackend `json:"backends"`
+}
+
+type PolicyBackend struct {
+    ID           string      `json:"id"`
+    Kind         BackendKind `json:"kind"`
+    ScanDir      string      `json:"scan_dir,omitempty"`
+    Pattern      string      `json:"pattern,omitempty"`
+    NumberGroup  int         `json:"number_group,omitempty"`
+    MountPoint   string      `json:"mount_point"`
+    Subdirectory string      `json:"subdirectory"`
+    ReserveBytes int64       `json:"reserve_bytes"`
+}
+
+type PolicyView struct {
+    Staging      string          `json:"staging"`
+    StateDir     string          `json:"state_dir"`
+    VeraCryptBin string          `json:"veracrypt_bin"`
+    Backends     []PolicyBackend `json:"backends"`
+    Allowed      []AllowedTarget `json:"allowed"`
+}
+
+type AllowedTarget struct {
+    Kind       BackendKind `json:"kind"`
+    ScanDir    string      `json:"scan_dir,omitempty"`
+    MountPoint string      `json:"mount_point"`
+}
+
+type PolicyPreview struct {
+    Valid        bool          `json:"valid"`
+    ArchiveReady bool          `json:"archive_ready"`
+    Error        string        `json:"error,omitempty"`
+    Status       *StatusReport `json:"status,omitempty"`
+}
+```
+
+`Status` 返回实时状态：
+
+```go
+type StatusReport struct {
+    Staging  string          `json:"staging"`
+    StateDir string          `json:"state_dir"`
+    Backends []BackendStatus `json:"backends"`
+}
+
+type BackendStatus struct {
+    ID             string            `json:"id"`
+    Kind           BackendKind       `json:"kind"`
+    ScanDir        string            `json:"scan_dir,omitempty"`
+    Pattern        string            `json:"pattern,omitempty"`
+    NumberGroup    int               `json:"number_group,omitempty"`
+    MountPoint     string            `json:"mount_point"`
+    Subdirectory   string            `json:"subdirectory"`
+    ReserveBytes   int64             `json:"reserve_bytes"`
+    Volumes        []VolumeStatus    `json:"volumes,omitempty"`
+    Selected       *VolumeStatus     `json:"selected,omitempty"`
+    Mounted        *VolumeStatus     `json:"mounted,omitempty"`
+    MountedVolumePath string          `json:"mounted_volume_path,omitempty"`
+    Mount          MountStatus       `json:"mount"`
+    Destination    DestinationStatus `json:"destination"`
+    FreeBytes      uint64            `json:"free_bytes"`
+    ArchiveAllowed bool              `json:"archive_allowed"`
+    Problem        string            `json:"problem,omitempty"`
+}
+
+type VolumeStatus struct {
+    Number   int    `json:"number"`
+    Name     string `json:"name"`
+    Path     string `json:"path"`
+    Size     int64  `json:"size"`
+    Regular  bool   `json:"regular"`
+    Selected bool   `json:"selected"`
+    Mounted  bool   `json:"mounted"`
+    Problem  string `json:"problem,omitempty"`
+}
+
+type MountStatus struct {
+    Mounted   bool   `json:"mounted"`
+    Verified  bool   `json:"verified"`
+    ReadWrite bool   `json:"read_write"`
+    ID        uint64 `json:"id,omitempty"`
+    Source    string `json:"source,omitempty"`
+    FSType    string `json:"fs_type,omitempty"`
+    Problem   string `json:"problem,omitempty"`
+}
+
+type DestinationStatus struct {
+    Exists     bool   `json:"exists"`
+    WillCreate bool   `json:"will_create"`
+    Writable   bool   `json:"writable"`
+    Problem    string `json:"problem,omitempty"`
+}
+```
+
+状态字段：
+
+- `Volumes` 列出配置的 `scan_dir` 中所有整名匹配 `pattern` 的对象，并给出 `number`、文件名、大小、是否普通文件及问题。非法编号显示为 `-1`。
+- `Selected` 是当前最大合法编号卷；存在重复编号、非法编号、非普通文件或无法打开的对象时，`ArchiveAllowed` 为 false，`Problem` 给出原因。
+- `Mounted` 是扫描结果中与实际已挂载卷对应的对象；`MountedVolumePath` 显示 VeraCrypt 对配置挂载点报告的实际卷路径，即使它不匹配当前 pattern 或已不在扫描结果中。VeraCrypt 通过 `veracrypt -t --list` 的同一行匹配卷路径、虚拟设备和挂载点；`Mount` 的 `ID`/`Source`/`FSType` 来自 `/proc/self/mountinfo`。
+- `Mount.Verified` 表示挂载点唯一、`statx(STATX_MNT_ID)` 与挂载表一致、设备号一致，VeraCrypt 后端还要求卷与挂载的关联证据一致；`Mount.ReadWrite` 单独展示挂载是否可写。
+- `Destination.Exists`/`WillCreate` 表示卷内目标目录当前是否存在。状态查询不会创建目录；目录缺失但挂载点可写时显示 `will_create`。
+- `FreeBytes` 是目标目录（不存在时为挂载点）的可用空间；`ReserveBytes` 是最低保留空间。
+- `ArchiveAllowed` 仅在挂载身份验证通过、挂载可写、目标目录可写且可用空间不少于 `reserve_bytes` 时为 true；实际文件大小仍会在归档请求时再次检查。
+- 普通目录（`local`）不要求本身是挂载点，`Mount.Verified` 为 true、`Mounted` 为 false；`mount` 和 `veracrypt` 必须通过真实挂载核验。
+
+策略规则：
+
+- 启动配置中的每个 `(kind, scan_dir, mount_point)` 组合构成预授权白名单，通过 `GetPolicy` 的 `allowed` 返回。WebUI 可以增加、删除、重排 Backend，也可以修改 `id`、`pattern`、`number_group`、`subdirectory`、`reserve_bytes`，但 `kind`、`scan_dir`、`mount_point` 必须命中白名单。
+- `staging`、`state_dir`、`veracrypt_bin` 在 Agent 启动后固定，不能通过 Socket 修改；需要修改时停止服务并编辑宿主机配置。
+- `PreviewPolicy` 严格解析并校验候选策略，然后按候选策略实际扫描卷、核验挂载并计算可用空间，返回 `Status`。预览不写配置文件、不创建目录、不写探针、不执行挂载或解锁命令。无效策略返回 `valid=false` 和 `error`。
+- `ApplyPolicy` 执行同样的校验和实时检查，然后以 `0600` 临时文件、`fsync` 和同目录原子 `rename` 替换宿主机配置文件，最后在进程内切换策略快照。写入失败时旧文件和旧内存策略保持不变；结构有效但卷暂时离线的策略可以保存，此时 `archive_ready=false` 并展示原因。
+- 新增预授权目标必须修改宿主机启动配置并重启服务；`ApplyPolicy` 永远不能扩大白名单。
+- 策略更新串行化，只对之后开始的请求生效；进行中的归档继续使用开始时的策略快照。
+
+管理操作的 Wire 协议（同一 Socket，一行 JSON）：
+
+| `op` | 请求 | 成功响应 |
+| --- | --- | --- |
+| `status` | `{"op":"status"}` | `{"ok":true,"status":{...}}` |
+| `policy.get` | `{"op":"policy.get"}` | `{"ok":true,"policy":{...}}` |
+| `policy.preview` | `{"op":"policy.preview","policy":{"backends":[...]}}` | `{"ok":true,"preview":{...}}` |
+| `policy.apply` | `{"op":"policy.apply","policy":{"backends":[...]}}` | `{"ok":true,"preview":{...}}` |
+
+不带 `op` 的请求保持原有归档/状态语义。管理操作如果携带 `task`、`backend`、`name`、`sha256`、`size` 等归档字段会被拒绝。请求上限 64 KiB，响应上限 16 MiB。
+
 ## 配置
 
 配置只放在宿主机，格式为 TOML，示例见 `storage-agent/config.example.toml`。TOML 解码复用主程序的 `github.com/pelletier/go-toml/v2`，并禁止未知字段。
@@ -55,7 +191,7 @@ veracrypt_bin = "/usr/bin/veracrypt"
 id = "media"
 kind = "veracrypt"
 scan_dir = "/srv/volumes"
-pattern = '^大好き([0-9]+)\.hc$'
+pattern = '^volume([0-9]+)\.hc$'
 number_group = 1
 mount_point = "/mnt/media"
 subdirectory = "Telegram"
@@ -72,10 +208,13 @@ reserve_bytes = 5368709120
 约束：
 
 - 所有路径必须是规范化的 Linux 绝对路径；不接受 `/` 作为根。
+- 每个配置最多包含 64 个后端。
 - `staging`、`state_dir`、各 `scan_dir`、各 `mount_point` 之间不得相等或互相嵌套。
 - `subdirectory` 必须是安全的相对多级路径，归档目标为 `<mount_point>/<subdirectory>/<Name>`。
 - `staging` 不能对 group/other 可写；`state_dir` 必须是 Agent 用户所有且权限不向 group/other 开放（通常 `0700`）。
 - `pattern` 使用 Go RE2 正则，按整名匹配；捕获组内必须是 1–18 位十进制数字。
+
+每个 `[[backends]]` 同时是 WebUI 策略接口的授权边界。Agent 启动时只接受这些 `kind`、`scan_dir`、`mount_point` 组合；WebUI 可以在这些组合内增删、排序后端并修改 `id`、`pattern`、`number_group`、`subdirectory`、`reserve_bytes`。新增目标必须修改宿主机配置并重启 Agent。
 
 ## 轮换卷与真实挂载核验
 
@@ -132,12 +271,18 @@ reserve_bytes = 5368709120
 服务命令：
 
 ```sh
-storage-agent \
-  -config /etc/televault/storage-agent.toml \
-  -socket /run/televault/agent.sock
+storage-agent -config /etc/televault/storage-agent.toml -socket /run/televault/agent.sock
+storage-agent -config /etc/televault/storage-agent.toml -check
+storage-agent -status -socket /run/televault/agent.sock
+storage-agent -preview candidate.toml -socket /run/televault/agent.sock
+storage-agent -apply candidate.toml -socket /run/televault/agent.sock
 ```
 
 - `-check` 只做离线配置校验，不读取挂载。
+- `-status` 通过 Socket 读取运行中的状态；也可用 `-config` 直接检查该配置。
+- `-preview` 校验候选策略并做实时卷、挂载与可写性预检，不写入任何文件。
+- `-apply` 在候选结构有效且命中预授权白名单后，原子替换策略文件并热加载到运行中的 Agent；实时检查结果随预览返回，卷暂时离线不会阻止保存。`staging`、`state_dir`、`veracrypt_bin` 只能在启动配置中修改。
+- 管理操作与归档请求共用同一个受限 Socket，仍然要求 `SO_PEERCRED` 对端 UID 与 Agent 一致。
 - Socket 路径必须是规范化的绝对路径，长度小于 108 字节。
 - 父目录必须属于 Agent 用户且不能对 group/other 可写；不存在时以 `0700` 创建。
 - 仅替换 Agent 用户所有的旧 socket，拒绝覆盖普通文件或符号链接。
@@ -145,7 +290,7 @@ storage-agent \
 - 每条连接只处理一个换行结尾的 JSON 请求；未知字段、尾随数据和超过 64 KiB 的请求均拒绝。
 - 并发连接上限 16；请求读取超时 30 秒，响应写入超时 60 秒；归档过程本身不设总超时，由调用方 `context` 控制。
 
-返回给客户端的是稳定错误码，不暴露宿主机路径：`invalid request`、`unknown backend`、`backend unavailable`、`staged file rejected`、`archive conflict`、`archive failed`。
+返回给客户端的是稳定错误码，不暴露宿主机路径：`invalid request`、`unknown backend`、`backend unavailable`、`staged file rejected`、`archive conflict`、`archive failed`、`status failed`、`policy failed`。策略校验失败通过 `PolicyPreview{valid:false,error:"..."}` 返回，不作为传输错误。
 
 ## 构建与测试
 
@@ -155,7 +300,7 @@ GOOS=linux go build -o storage-agent/storage-agent ./cmd/storage-agent
 GOOS=linux go test -c ./internal/storage
 ```
 
-客户端只使用 `context` 与 `net` 的跨平台 API，可在 Windows 编译；服务端实现和挂载核验仅在 Linux 构建。通用测试覆盖请求校验、协议/状态、TOML、挂载表解析、卷号选择与回执；Linux 测试覆盖本地后端的真实归档、回执重放、冲突不覆盖、符号链接拒绝、卷轮换扫描以及经 Unix Socket 的端到端调用。
+客户端只使用 `context` 与 `net` 的跨平台 API，可在 Windows 编译；服务端实现和挂载核验仅在 Linux 构建。通用测试覆盖请求校验、协议/状态、策略白名单与渲染、TOML、挂载表解析、卷号选择与回执；Linux 测试覆盖本地后端的真实归档、回执重放、冲突不覆盖、符号链接拒绝、卷轮换扫描、实时状态（全部匹配卷、最大卷、挂载失败、空间不足）、策略预览不落盘、未授权路径拒绝、事务式更新与写入失败保留旧策略，以及经 Unix Socket 的端到端调用。
 
 ## 已知边界
 
@@ -163,7 +308,9 @@ GOOS=linux go test -c ./internal/storage
 - 不删除暂存文件，不修改应用数据库。
 - 不支持 Windows 服务端；也没有网络 TCP 监听。
 - 归档大文件期间若调用方断开，服务端会继续完成当前提交，以便回执可恢复。
+- 状态中的 `ArchiveAllowed` 只代表当前只读检查通过；实际归档仍会在复制前和提交前重新检查卷、挂载、空间与可写性。
+- 策略更新不能修改 `staging`、`state_dir`、`veracrypt_bin`，也不能新增预授权目标；这些需要宿主机编辑配置并重启服务。
 
 ## 运行条件与安全边界
 
-需要支持 `openat2`、`statx(STATX_MNT_ID)` 的现代 Linux 内核。准备和提交阶段都检查打开目录的挂载 ID，目标子目录不允许跨挂载或符号链接。复制并同步后重新读取临时文件核对 SHA-256。请把配置根目录及其父目录置于可信用户控制之下。禁止在卷挂载期间以同一路径替换容器文件：CLI 报告路径，无法为挂载前发生的同名替换提供历史 inode 证明。文件目录扫描与文件系统提交不属于同一原子操作；有严格换卷时序要求时，先停归档服务再更换卷。
+需要支持 `openat2`、`statx(STATX_MNT_ID)` 的现代 Linux 内核。准备和提交阶段都检查打开目录的挂载 ID，目标子目录不允许跨挂载或符号链接。复制并同步后重新读取临时文件核对 SHA-256。请把配置根目录及其父目录置于可信用户控制之下。禁止在卷挂载期间以同一路径替换容器文件：CLI 报告路径，无法为挂载前发生的同名替换提供历史 inode 证明。文件目录扫描与文件系统提交不属于同一原子操作；有严格换卷时序要求时，先停归档服务再更换卷。策略文件替换要求配置目录和文件由 Agent 用户所有、且不向 group/other 开放写权限。
