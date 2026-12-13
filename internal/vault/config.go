@@ -17,34 +17,38 @@ import (
 )
 
 type Config struct {
-	Data, Stage, Socket, Backend, TDL, Namespace, Socks, WebAPI, BotSecret, APISecret string
-	Owner                                                                             int64
-	Users                                                                             []int64
-	Threads, Limit                                                                    int
-	MaxBytes, ReserveBytes                                                            int64
+	Data, Stage, Backend, TDL, Namespace, Socks, WebAPI, BotSecret, APISecret string
+	Owner                                                                     int64
+	Users                                                                     []int64
+	Threads, Limit                                                            int
+	MaxBytes, ReserveBytes                                                    int64
 }
 
 var ident = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 
 func Load(path string) (Config, error) {
-	var c Config
+	var legacy struct {
+		Config
+		Socket string
+	} // Accept but ignore the obsolete TOML key.
+	c := Config{}
 	f, e := os.Open(path)
 	if e != nil {
 		return c, e
 	}
 	defer f.Close()
-	if toml.NewDecoder(f).DisallowUnknownFields().Decode(&c) != nil {
+	if toml.NewDecoder(f).DisallowUnknownFields().Decode(&legacy) != nil {
 		return c, errors.New("invalid TOML configuration")
 	}
-	return c.validate()
+	return legacy.Config.validate()
 }
 func (c Config) validate() (Config, error) {
-	for _, p := range []string{c.Data, c.Stage, c.Socket, c.BotSecret, c.APISecret, c.TDL} {
+	for _, p := range []string{c.Data, c.Stage, c.BotSecret, c.APISecret, c.TDL} {
 		if !filepath.IsAbs(p) || filepath.Clean(p) != p || filepath.Dir(p) == p || strings.ContainsAny(p, ",\x00\r\n") {
 			return c, errors.New("expected absolute normalized paths")
 		}
 	}
-	for _, p := range []string{c.Data, c.Socket, c.BotSecret, c.APISecret, c.TDL} {
+	for _, p := range []string{c.Data, c.BotSecret, c.APISecret, c.TDL} {
 		if p == c.Stage || strings.HasPrefix(p, c.Stage+string(filepath.Separator)) {
 			return c, errors.New("stage must be isolated")
 		}

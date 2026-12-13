@@ -1,26 +1,38 @@
+# Standalone v2rayN WebAPI for an existing TeleVault deployment.
+#
+# This pulls the published multi-architecture image; it does not build on the
+# host. Copy .env.example to .env, set V2RAYN_WEB_API_KEY and chmod 600 .env,
+# then run:
+#
+#   docker compose -f deploy/v2rayn/compose.yaml up -d
+#
+# For a local image, replace Image= with localhost/televault-v2rayn:8.0.5 and
+# build deploy/v2rayn/Containerfile separately.
 name: televault-v2rayn
 
 services:
   v2rayn:
-    image: localhost/televault-v2rayn:8.0.5
-    build:
-      context: .
-      dockerfile: Containerfile
-      args:
-        V2RAYN_VERSION: 8.0.5
-        RID: ${V2RAYN_BUILD_RID:-linux-x64}
+    image: ${V2RAYN_IMAGE:-ghcr.io/100pangci/televault-v2rayn:8.0.5}
     restart: unless-stopped
     stop_grace_period: 30s
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    userns_mode: "${TELEVAULT_USERNS_MODE:-host}"
     secrets:
-      - v2rayn_web_api_key
+      - source: v2rayn_web_api_key
+        target: v2rayn_web_api_key
+        uid: "10001"
+        gid: "10001"
+        mode: 0400
     environment:
+      ASPNETCORE_URLS: http://0.0.0.0:5080
       V2RAYN_WEB_API_KEY_FILE: /run/secrets/v2rayn_web_api_key
-      V2RAYN_WEB_AUTOSTART: "false"
+      V2RAYN_WEB_AUTOSTART: "true"
       V2RAYN_WEB_PROXY_PORT: ${TELEVAULT_V2RAYN_PROXY_PORT:-10808}
       V2RAYN_WEB_PROXY_LISTEN_ALL: "true"
     ports:
-      # Keep both surfaces on loopback unless another isolated container
-      # network explicitly needs them. Never publish 5080 to the Internet.
+      # Keep both surfaces on loopback. Never publish 5080 to the Internet.
       - "127.0.0.1:${TELEVAULT_V2RAYN_API_PORT:-5080}:5080/tcp"
       - "127.0.0.1:${TELEVAULT_V2RAYN_PROXY_PORT:-10808}:${TELEVAULT_V2RAYN_PROXY_PORT:-10808}/tcp"
       - "127.0.0.1:${TELEVAULT_V2RAYN_PROXY_PORT:-10808}:${TELEVAULT_V2RAYN_PROXY_PORT:-10808}/udp"
@@ -28,8 +40,11 @@ services:
       - v2rayn-data:/data
 
 secrets:
+  # Environment-sourced so local Docker Compose creates a 0400 file owned by
+  # UID 10001 instead of bind-mounting a host file with private permissions.
   v2rayn_web_api_key:
-    file: ${V2RAYN_WEB_API_KEY_FILE:?set V2RAYN_WEB_API_KEY_FILE to a file containing the Management Key}
+    environment: V2RAYN_WEB_API_KEY
 
 volumes:
   v2rayn-data:
+    name: televault-v2rayn-data

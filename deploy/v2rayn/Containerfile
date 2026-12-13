@@ -1,30 +1,35 @@
 # syntax=docker/dockerfile:1.7
 #
-# Independent, locally built container for the OFFICIAL v2rayN 8.0.5 WebAPI
-# release. It does not use dotnet publish and is not part of the repository's
-# main image.
+# Independent container for the OFFICIAL v2rayN 8.0.5 WebAPI release. It does
+# not use dotnet publish and is not part of TeleVault's main image.
 #
-# Build from the repository root:
-#   docker build -f deploy/v2rayn/Containerfile -t localhost/televault-v2rayn:8.0.5 deploy/v2rayn
+# Build from the repository root (buildx supplies TARGETARCH for multi-arch):
+#   docker buildx build --platform linux/amd64,linux/arm64 \
+#     -f deploy/v2rayn/Containerfile -t ghcr.io/100pangci/televault-v2rayn:8.0.5 \
+#     deploy/v2rayn
 #
-# Supported runtime identifiers: linux-x64 (default), linux-arm64.
+# The upstream release bundle and its GPL-3.0 license are pinned by SHA-256.
+# The license and a corresponding-source offer are stored under /licenses.
 
 ARG V2RAYN_VERSION=8.0.5
-ARG RID=linux-x64
+ARG V2RAYN_REVISION=c564ea0a83ef83833766a1245f1ea771342332bf
+ARG V2RAYN_LICENSE_SHA256=c93d1d90b1111eae8bbc9824405d60186e0cc5f3e643d9feb3fa66e7629e7f17
 
 FROM --platform=$BUILDPLATFORM alpine:3.22 AS release
+ARG TARGETARCH
 ARG V2RAYN_VERSION
-ARG RID
+ARG V2RAYN_REVISION
+ARG V2RAYN_LICENSE_SHA256
 RUN apk add --no-cache ca-certificates curl unzip
 RUN set -eu; \
-    case "$RID" in \
-        linux-x64) \
+    case "$TARGETARCH" in \
+        amd64) \
             asset="v2rayN-linux-64-WebAPI.zip"; \
             sha256="ade1b6db7afed95ad3ce61c058db4f3669e9baaa6434fe7d051237cd5ad49c20" ;; \
-        linux-arm64) \
+        arm64) \
             asset="v2rayN-linux-arm64-WebAPI.zip"; \
             sha256="0093d7b8b52e3c954cda781a7a1b03fda0451309b07089af23914ee032ec64f9" ;; \
-        *) echo "Unsupported RID: $RID (expected linux-x64 or linux-arm64)" >&2; exit 2 ;; \
+        *) echo "Unsupported TARGETARCH: $TARGETARCH (expected amd64 or arm64)" >&2; exit 2 ;; \
     esac; \
     curl -fL --retry 3 --retry-delay 2 \
         "https://github.com/2dust/v2rayN/releases/download/${V2RAYN_VERSION}/${asset}" \
@@ -42,18 +47,30 @@ RUN set -eu; \
     test -x /out/bin/sing_box/sing-box; \
     test -x /out/bin/mihomo/mihomo; \
     test -f /out/bin/geosite.dat; \
-    test -f /out/bin/geoip.dat
+    test -f /out/bin/geoip.dat; \
+    mkdir -p /licenses/v2rayn; \
+    curl -fsSL --retry 3 \
+        "https://raw.githubusercontent.com/2dust/v2rayN/${V2RAYN_REVISION}/LICENSE" \
+        -o /licenses/v2rayn/LICENSE; \
+    printf '%s  %s\n' "$V2RAYN_LICENSE_SHA256" /licenses/v2rayn/LICENSE | sha256sum -c -; \
+    printf 'v2rayN %s WebAPI, official upstream release bundle, unmodified.\nCorresponding source: https://github.com/2dust/v2rayN/tree/%s\nRelease: https://github.com/2dust/v2rayN/releases/tag/%s\nArtifact: %s\nSHA-256: %s\nLicense: GNU GPL v3 (see LICENSE in this directory)\nThe bundle also contains Xray, sing-box, Mihomo and geo data; their corresponding sources are reachable from the pinned v2rayN source tree.\nBase image: Microsoft .NET runtime (MIT, https://github.com/dotnet/runtime/blob/main/LICENSE.TXT) on Debian; the base image keeps Debian license texts under /usr/share/common-licenses.\n' \
+        "$V2RAYN_VERSION" "$V2RAYN_REVISION" "$V2RAYN_VERSION" "$asset" "$sha256" \
+        > /licenses/v2rayn/SOURCE
 
 FROM mcr.microsoft.com/dotnet/runtime-deps:10.0 AS runtime
 ARG V2RAYN_VERSION
+ARG V2RAYN_REVISION
 LABEL org.opencontainers.image.title="TeleVault v2rayN WebAPI" \
-      org.opencontainers.image.description="Official v2rayN.WebAPI 8.0.5 release plus an independent TeleVault entrypoint" \
+      org.opencontainers.image.description="Official v2rayN.WebAPI ${V2RAYN_VERSION} release plus an independent TeleVault entrypoint" \
       org.opencontainers.image.version="$V2RAYN_VERSION" \
-      org.opencontainers.image.revision="c564ea0a83ef83833766a1245f1ea771342332bf" \
-      org.opencontainers.image.source="https://github.com/2dust/v2rayN"
+      org.opencontainers.image.revision="$V2RAYN_REVISION" \
+      org.opencontainers.image.licenses="GPL-3.0-only" \
+      org.opencontainers.image.source="https://github.com/2dust/v2rayN/tree/$V2RAYN_REVISION" \
+      org.opencontainers.image.documentation="https://github.com/100pangci/TeleVault/blob/main/THIRD_PARTY.md"
 
 WORKDIR /app
 COPY --from=release --chown=10001:10001 /out/ ./
+COPY --from=release --chown=10001:10001 /licenses/ /licenses/
 COPY --chown=10001:10001 docker-entrypoint.sh /usr/local/bin/v2rayn-entrypoint
 RUN chmod 0555 /usr/local/bin/v2rayn-entrypoint \
     && mkdir -p /data \

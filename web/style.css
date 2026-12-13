@@ -224,7 +224,26 @@ details {
 details .row {
   margin-top: 12px;
 }
-[role="alert"] {
+[role="alert"],
+.problem {
+  color: var(--error);
+}
+.badge {
+  border: 1px solid var(--edge);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 10px;
+  white-space: nowrap;
+}
+.badge.ok {
+  background: var(--soft);
+  border-color: transparent;
+  color: var(--ink);
+}
+.badge.bad {
+  border-color: var(--error);
   color: var(--error);
 }
 .notice {

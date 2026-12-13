@@ -1,12 +1,17 @@
-name: Core and OCI
+name: Core, licenses and OCI
 on:
   push:
+    branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
   schedule:
     - cron: '17 3 * * 1'
 permissions:
   contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -20,9 +25,13 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: web/package-lock.json
+      - name: Check shell syntax
+        run: |
+          for file in scripts/*.sh tests/*.sh tests/smoke/*.sh; do bash -n "$file"; done
+          sh -n deploy/v2rayn/docker-entrypoint.sh
       - name: Build the web bundle
         working-directory: web
-        run: npm ci --no-audit --no-fund && npm run build
+        run: npm ci --no-audit --no-fund && npm run build && test -f dist/licenses.md
       - name: Install the Playwright browser
         working-directory: web
         run: npx playwright install --with-deps chromium
@@ -33,52 +42,68 @@ jobs:
       - run: test -z "$(gofmt -l cmd internal web)"
       - run: bash scripts/fetch-tdl.sh "$RUNNER_TEMP/tdl"
       - run: TDL_TEST_BINARY="$RUNNER_TEMP/tdl/tdl" go test -race -count=1 -timeout 8m ./...
+      - name: Run the real mount and Bot confirmation test
+        run: bash tests/archive-linux.sh
       - run: |
           sed -e 's/Owner = 0/Owner = 1/' -e 's/Users = \[\]/Users = [1]/' config.example.toml > "$RUNNER_TEMP/test.toml"
           go run ./cmd/televault -config "$RUNNER_TEMP/test.toml" check
-          go run ./cmd/storage-agent -config storage-agent/config.example.toml -check
       - run: bash scripts/upstream.sh
       - run: bash scripts/ci-webapi.sh
-      - run: docker build -f Containerfile -t televault:check .
+      - name: Build the OCI image
+        run: |
+          docker build -f Containerfile -t televault:check \
+            --build-arg VERSION=check \
+            --build-arg REVISION="$GITHUB_SHA" \
+            --build-arg SOURCE_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --build-arg CREATED="$(date -u +%Y-%m-%dT%H:%M:%SZ)" .
+      - name: Verify the OCI image and the direct /archive target
+        run: bash tests/smoke/container.sh televault:check
+      - name: Verify both fresh Compose modes and proxy credentials
+        env:
+          V2RAYN_IMAGE: televault-webapi:ci
+        run: bash tests/smoke/compose.sh all
+      - name: Install rootless Podman for the propagation test
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y podman slirp4netns passt fuse-overlayfs uidmap
+          sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 "$USER" || true
+          podman system migrate || true
+          test "$(podman info --format '{{.Host.Security.Rootless}}')" = true
+          docker save televault:check | podman load
+      - name: Verify rootless rslave mount propagation
+        run: bash tests/smoke/podman.sh televault:check
       - name: Check the config-file CLI
         run: docker run --rm --network none -v "$RUNNER_TEMP/test.toml:/etc/televault/config.toml:ro" televault:check check
-      - name: Check zero-config startup and web serving
-        run: |
-          # Internal Docker bridges need not publish ports. Probe loopback in
-          # the container's network namespace using the runner's curl binary.
-          docker run -d --name televault-zero --network none televault:check
-          cleanup() {
-            if [ "$?" -ne 0 ]; then docker logs televault-zero; fi
-            docker rm -fv televault-zero >/dev/null
-          }
-          trap cleanup EXIT
-          pid=$(docker inspect -f '{{.State.Pid}}' televault-zero)
-          test "$pid" -gt 0
-          probe() {
-            sudo nsenter --target "$pid" --net curl --noproxy '*' -fsS \
-              --retry 10 --retry-connrefused --retry-delay 1 --max-time 5 "http://127.0.0.1:8080$1"
-          }
-          probe /api/session >"$RUNNER_TEMP/session.json"
-          jq -e '.Create == true and .CSRF == ""' "$RUNNER_TEMP/session.json"
-          probe / >"$RUNNER_TEMP/televault.html"
-          grep -q 'id="app"' "$RUNNER_TEMP/televault.html"
       - uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: televault:check
           severity: HIGH,CRITICAL
           exit-code: '1'
           ignore-unfixed: true
-      - name: Cross compile agent and service
+      - name: Build release artifacts and license bundle
         run: |
           mkdir dist
           for arch in amd64 arm64; do
-            for cmd in storage-agent televault; do
-              CGO_ENABLED=0 GOARCH=$arch go build -trimpath -ldflags="-X main.version=$GITHUB_REF_NAME" -o "dist/$cmd-$arch" "./cmd/$cmd"
-            done
+            CGO_ENABLED=0 GOARCH=$arch go build -trimpath \
+              -ldflags="-X main.version=$GITHUB_REF_NAME" \
+              -o "dist/televault-$arch" ./cmd/televault
           done
           bash scripts/notices.sh dist/notices
-          cp LICENSE THIRD_PARTY.md dist/
-          (cd dist && sha256sum *-amd64 *-arm64 > SHA256SUMS)
+          cp LICENSE THIRD_PARTY.md web/dist/licenses.md dist/
+          tar -czf dist/go-licenses.tar.gz -C dist notices
+          (cd dist && sha256sum televault-amd64 televault-arm64 LICENSE THIRD_PARTY.md licenses.md go-licenses.tar.gz > SHA256SUMS)
+      - name: Include corresponding upstream sources in tagged releases
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        run: |
+          tdl=$(sed -n 's/^ARG TDL_VERSION=//p' Containerfile)
+          proxy=$(sed -n 's/^ARG V2RAYN_REVISION=//p' deploy/v2rayn/Containerfile)
+          [[ $tdl =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $proxy =~ ^[0-9a-f]{40}$ ]]
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 \
+            "https://github.com/iyear/tdl/archive/refs/tags/v$tdl.tar.gz" -o dist/tdl-source.tar.gz
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 \
+            "https://github.com/2dust/v2rayN/archive/$proxy.tar.gz" -o dist/v2rayn-source.tar.gz
+          (cd dist && gzip -t *-source.tar.gz && sha256sum *-source.tar.gz >> SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
           name: linux-binaries
@@ -87,28 +112,189 @@ jobs:
     needs: verify
     runs-on: ubuntu-latest
     permissions:
-      packages: write
       contents: read
+      packages: write
+      id-token: write
+    outputs:
+      ghcr_main: ${{ steps.refs.outputs.ghcr_main }}
+      dockerhub_main: ${{ steps.refs.outputs.dockerhub_main }}
+      ghcr_proxy: ${{ steps.refs.outputs.ghcr_proxy }}
+      dockerhub_proxy: ${{ steps.refs.outputs.dockerhub_proxy }}
+      proxy_version: ${{ steps.refs.outputs.proxy_version }}
+      main_digest: ${{ steps.main.outputs.digest }}
+      proxy_digest: ${{ steps.proxy.outputs.digest }}
     steps:
       - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
-      - id: image
+      - id: refs
+        name: Compute image names and tags
         shell: bash
-        run: echo "repo=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+        run: |
+          ghcr_main="ghcr.io/${GITHUB_REPOSITORY,,}"
+          ghcr_proxy="ghcr.io/${GITHUB_REPOSITORY,,}-v2rayn"
+          dockerhub_main=""
+          dockerhub_proxy=""
+          if [ -n "${DOCKERHUB_USERNAME:-}" ]; then
+            dockerhub_main="$DOCKERHUB_USERNAME/televault"
+            dockerhub_proxy="$DOCKERHUB_USERNAME/televault-v2rayn"
+          fi
+          push=false
+          if [ "$GITHUB_EVENT_NAME" = push ] &&
+             { [ "$GITHUB_REF" = refs/heads/main ] || [[ "$GITHUB_REF" == refs/tags/v* ]]; }; then
+            push=true
+          fi
+          proxy_version=$(sed -n 's/^ARG V2RAYN_VERSION=//p' deploy/v2rayn/Containerfile)
+          [ -n "$proxy_version" ] || { echo "cannot read V2RAYN_VERSION" >&2; exit 1; }
+          join_tags() { # image tag...
+            local image=$1 tag out=
+            shift
+            for tag in "$@"; do out="${out:+$out,}$image:$tag"; done
+            printf '%s' "$out"
+          }
+          main_tags=("sha-$GITHUB_SHA")
+          proxy_tags=("sha-$GITHUB_SHA")
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            main_tags+=("$GITHUB_REF_NAME")
+            proxy_tags+=("$proxy_version")
+            if [[ "$GITHUB_REF_NAME" != *-* ]]; then
+              main_tags+=(latest)
+              proxy_tags+=(latest)
+            fi
+          elif [ "$GITHUB_REF" = refs/heads/main ]; then
+            main_tags+=(edge)
+            proxy_tags+=(edge)
+          fi
+          tags_main=$(join_tags "$ghcr_main" "${main_tags[@]}")
+          tags_proxy=$(join_tags "$ghcr_proxy" "${proxy_tags[@]}")
+          if [ -n "$dockerhub_main" ]; then
+            tags_main="$(join_tags "$dockerhub_main" "${main_tags[@]}"),$tags_main"
+          fi
+          if [ -n "$dockerhub_proxy" ]; then
+            tags_proxy="$(join_tags "$dockerhub_proxy" "${proxy_tags[@]}"),$tags_proxy"
+          fi
+          {
+            echo "push=$push"
+            echo "ghcr_main=$ghcr_main"
+            echo "dockerhub_main=$dockerhub_main"
+            echo "ghcr_proxy=$ghcr_proxy"
+            echo "dockerhub_proxy=$dockerhub_proxy"
+            echo "proxy_version=$proxy_version"
+            echo "tags_main=$tags_main"
+            echo "tags_proxy=$tags_proxy"
+            echo "created=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "version=${GITHUB_REF_NAME:-${GITHUB_SHA::12}}"
+          } >>"$GITHUB_OUTPUT"
       - uses: docker/login-action@v3
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        if: steps.refs.outputs.push == 'true'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v6
+      - uses: docker/login-action@v3
+        if: steps.refs.outputs.push == 'true' && steps.refs.outputs.dockerhub_main != ''
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - id: main
+        uses: docker/build-push-action@v6
         with:
           context: .
           file: Containerfile
           platforms: linux/amd64,linux/arm64
-          build-args: VERSION=${{ github.ref_name }}
-          labels: |
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.sha }}
-          push: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
-          tags: ${{ steps.image.outputs.repo }}:${{ github.ref_type == 'tag' && github.ref_name || github.sha }}${{ github.ref_type == 'tag' && format(',{0}:latest', steps.image.outputs.repo) || '' }}
+          build-args: |
+            VERSION=${{ steps.refs.outputs.version }}
+            REVISION=${{ github.sha }}
+            SOURCE_URL=${{ github.server_url }}/${{ github.repository }}
+            CREATED=${{ steps.refs.outputs.created }}
+          push: ${{ steps.refs.outputs.push == 'true' }}
+          tags: ${{ steps.refs.outputs.tags_main }}
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha,scope=televault
+          cache-to: type=gha,mode=max,scope=televault
+      - id: proxy
+        uses: docker/build-push-action@v6
+        with:
+          context: deploy/v2rayn
+          file: deploy/v2rayn/Containerfile
+          platforms: linux/amd64,linux/arm64
+          build-args: |
+            V2RAYN_VERSION=${{ steps.refs.outputs.proxy_version }}
+          push: ${{ steps.refs.outputs.push == 'true' }}
+          tags: ${{ steps.refs.outputs.tags_proxy }}
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha,scope=televault-v2rayn
+          cache-to: type=gha,mode=max,scope=televault-v2rayn
+  release:
+    needs: [verify, oci]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-binaries
+          path: dist
+      - name: Verify the release bundle
+        working-directory: dist
+        run: sha256sum -c SHA256SUMS
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          GHCR_MAIN: ${{ needs.oci.outputs.ghcr_main }}
+          DOCKERHUB_MAIN: ${{ needs.oci.outputs.dockerhub_main }}
+          GHCR_PROXY: ${{ needs.oci.outputs.ghcr_proxy }}
+          DOCKERHUB_PROXY: ${{ needs.oci.outputs.dockerhub_proxy }}
+          PROXY_VERSION: ${{ needs.oci.outputs.proxy_version }}
+          MAIN_DIGEST: ${{ needs.oci.outputs.main_digest }}
+          PROXY_DIGEST: ${{ needs.oci.outputs.proxy_digest }}
+        run: |
+          tag=$GITHUB_REF_NAME
+          images="- \`$GHCR_MAIN:$tag\` (linux/amd64, linux/arm64), digest \`$MAIN_DIGEST\`"
+          if [ -n "$DOCKERHUB_MAIN" ]; then
+            images="$images
+          - \`$DOCKERHUB_MAIN:$tag\` (linux/amd64, linux/arm64)"
+          fi
+          proxy="- \`$GHCR_PROXY:$PROXY_VERSION\` (linux/amd64, linux/arm64), digest \`$PROXY_DIGEST\`"
+          if [ -n "$DOCKERHUB_PROXY" ]; then
+            proxy="$proxy
+          - \`$DOCKERHUB_PROXY:$PROXY_VERSION\` (linux/amd64, linux/arm64)"
+          fi
+          notes=$(cat <<EOF
+          TeleVault $tag
+
+          Container images:
+          $images
+
+          v2rayN WebAPI image:
+          $proxy
+
+          Stable releases also publish \`latest\` for both images; main-branch
+          builds publish \`edge\` and \`sha-*\`.
+
+          Binaries are statically linked for linux/amd64 and linux/arm64.
+          License notices are included in this release and in the image under
+          \`/licenses\`; the embedded web interface serves \`/licenses.md\`.
+          Upstream source archives: \`tdl-source.tar.gz\` and \`v2rayn-source.tar.gz\`.
+          tdl and v2rayN source offers are included under \`/licenses/tdl\` and
+          \`/licenses/v2rayn\` in their images.
+          EOF
+          )
+          files=()
+          for file in dist/*; do
+            [[ -f $file ]] && files+=("$file")
+          done
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "${files[@]}" --clobber
+          else
+            prerelease=()
+            [[ $tag == *-* ]] && prerelease=(--prerelease)
+            gh release create "$tag" "${prerelease[@]}" \
+              --title "TeleVault $tag" --notes "$notes" "${files[@]}"
+          fi

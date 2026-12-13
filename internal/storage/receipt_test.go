@@ -7,40 +7,38 @@ import (
 )
 
 func exampleReceipt() receipt {
+	task := strings.Repeat("a", 32)
 	return receipt{
 		Version: receiptVersion,
-		Task:    strings.Repeat("a", 32),
+		Task:    task,
 		Backend: "media",
 		Name:    "video.mp4",
 		SHA256:  strings.Repeat("b", 64),
 		Size:    12,
-		Volume: &receiptVolume{
-			Number: 7,
-			Path:   "/srv/volumes/volume7.hc",
-			Device: 1,
-			Inode:  2,
-		},
 		Mount: receiptMount{
 			ID:     23,
-			Point:  "/mnt/media",
-			Source: "/dev/mapper/veracrypt1",
+			Point:  "/archive/media",
+			Source: "/dev/sda1",
 			FSType: "ext4",
 		},
-		Destination: "/mnt/media/Telegram/video.mp4",
+		Destination: "/archive/media/" + task + "/video.mp4",
 		Committed:   "2026-01-02T03:04:05.123456789Z",
 	}
 }
 
 func TestReceiptFileKey(t *testing.T) {
 	task := strings.Repeat("a", 32)
-	base := receiptFile(task, "media", "first.txt")
-	if base == receiptFile(task, "media", "second.txt") {
+	base := receiptFile(task, "media", "first.txt", "/archive/media")
+	if base == receiptFile(task, "media", "second.txt", "/archive/media") {
 		t.Fatal("different names share a receipt key")
 	}
-	if base == receiptFile(task, "other", "first.txt") {
+	if base == receiptFile(task, "other", "first.txt", "/archive/media") {
 		t.Fatal("different backends share a receipt key")
 	}
-	if base == receiptFile(strings.Repeat("b", 32), "media", "first.txt") {
+	if base == receiptFile(task, "media", "first.txt", "/archive/other") {
+		t.Fatal("different target paths share a receipt key")
+	}
+	if base == receiptFile(strings.Repeat("b", 32), "media", "first.txt", "/archive/media") {
 		t.Fatal("different tasks share a receipt key")
 	}
 	if strings.ContainsAny(base, "/\\\x00") || !strings.HasPrefix(base, task+"-") {
@@ -82,17 +80,16 @@ func TestReceiptRejectsInvalid(t *testing.T) {
 	for name, mutate := range map[string]func(*receipt){
 		"version":     func(r *receipt) { r.Version = 2 },
 		"task":        func(r *receipt) { r.Task = "short" },
+		"backend":     func(r *receipt) { r.Backend = "a/b" },
 		"destination": func(r *receipt) { r.Destination = "relative" },
 		"timestamp":   func(r *receipt) { r.Committed = "yesterday" },
 		"mount":       func(r *receipt) { r.Mount.Point = "" },
-		"volume":      func(r *receipt) { r.Volume.Path = "relative" },
+		"volume": func(r *receipt) {
+			r.Volume = &receiptVolume{Number: 1, Path: "relative"}
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			invalid := value
-			if invalid.Volume != nil {
-				volume := *invalid.Volume
-				invalid.Volume = &volume
-			}
 			mutate(&invalid)
 			if _, err := marshalReceipt(invalid); err == nil {
 				t.Fatal("invalid receipt accepted")

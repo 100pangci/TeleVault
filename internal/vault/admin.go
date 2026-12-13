@@ -17,19 +17,20 @@ import (
 )
 
 type management struct {
-	mu        sync.Mutex
-	ctx       context.Context
-	auth      auth
-	base      Config
-	path      string
-	stages    []string
-	state     versions
-	s         *service
-	cancel    context.CancelFunc
-	done      chan struct{}
-	botName   atomic.Value
-	loginFlow loginController
-	info      map[string]any
+	mu              sync.Mutex
+	ctx             context.Context
+	auth            auth
+	base            Config
+	path            string
+	stages          []string
+	state           versions
+	s               *service
+	cancel          context.CancelFunc
+	done            chan struct{}
+	botName         atomic.Value
+	loginFlow       loginController
+	info            map[string]any
+	storageRevision uint64
 }
 
 func Serve(ctx context.Context, path string) error {
@@ -56,6 +57,7 @@ func Serve(ctx context.Context, path string) error {
 	}
 	m.rebuild()
 	go m.observe()
+	go m.observeStorage()
 	defer func() { cancel(); m.mu.Lock(); defer m.mu.Unlock(); m.shutdown() }()
 	addr := os.Getenv("TV_LISTEN")
 	if addr == "" {
@@ -137,8 +139,18 @@ func (m *management) view() map[string]any {
 	p.Token = ""
 	return map[string]any{"Settings": p, "HasKey": k != "", "HasToken": t != "", "Stages": m.stages, "CanRollback": m.state.Previous != nil, "Enabled": m.state.Enabled}
 }
+
+type archiveProgress struct {
+	Target, Name string
+	Size         int64
+	copied       atomic.Int64
+}
+
 func (m *management) snapshot() map[string]any {
 	data := map[string]any{"Bot": m.botName.Load(), "Online": m.s.online.Load(), "Revision": m.state.Current.Revision, "Login": m.loginFlow.status()}
+	if p := m.s.progress.Load(); p != nil {
+		data["ArchiveProgress"] = map[string]any{"Target": p.Target, "Name": p.Name, "Size": p.Size, "Copied": p.copied.Load()}
+	}
 	for k, v := range m.info {
 		data[k] = v
 	}

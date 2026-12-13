@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"televault/internal/storage"
 	"time"
 )
 
@@ -87,7 +86,6 @@ func (m *management) observe() {
 		m.mu.Unlock()
 		ctx, cancel := context.WithTimeout(m.ctx, 18*time.Second)
 		v, _ := s.Version(ctx)
-		report, _ := storage.Status(ctx, s.Socket)
 		var summary proxySummary
 		if key != "" {
 			summary = s.proxySummary(ctx)
@@ -96,7 +94,6 @@ func (m *management) observe() {
 		m.mu.Lock()
 		if s == m.s {
 			m.info["TDL"] = v
-			m.info["Storage"] = report
 			m.info["Proxy"] = summary
 		}
 		m.mu.Unlock()

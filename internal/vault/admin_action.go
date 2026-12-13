@@ -16,7 +16,7 @@ type input struct {
 	Value, ID, State string
 	Offset           int
 	Settings         settings
-	Policy           storage.Policy
+	Targets          []storage.Target
 }
 
 func (m *management) action(w http.ResponseWriter, r *http.Request) {
@@ -106,25 +106,13 @@ func (m *management) dispatch(ctx context.Context, op string, in input) (any, st
 		v, e = m.telegram(ctx, method, in)
 	case "proxy":
 		v, e = m.proxyAction(ctx, method, in)
-	case "storage":
-		switch method {
-		case "read":
-			v, e = storage.GetPolicy(ctx, m.s.Socket)
-		case "preview":
-			v, e = storage.PreviewPolicy(ctx, m.s.Socket, in.Policy)
-		case "apply":
-			var result *storage.PolicyPreview
-			result, e = storage.ApplyPolicy(ctx, m.s.Socket, in.Policy)
-			if e == nil && !result.Valid {
-				return nil, "storage"
-			}
-			v = result
-		default:
-			return nil, "invalid"
+	case "storage", "storage_save", "storage_confirm", "storage_decline", "storage_retry":
+		v, e = m.s.storageAction(ctx, group, in)
+		if e != nil {
+			return nil, "storage"
 		}
-		if e == nil && method != "preview" {
-			m.storageStatus(ctx)
-		}
+		m.storageRevision++
+		m.info["Storage"] = v
 	default:
 		return nil, "invalid"
 	}
@@ -133,19 +121,19 @@ func (m *management) dispatch(ctx context.Context, op string, in input) (any, st
 	}
 	return v, ""
 }
-func (m *management) storageStatus(ctx context.Context) bool {
-	report, e := storage.Status(ctx, m.s.Socket)
+func (m *management) storageStatus() bool {
+	report, e := m.s.storageView()
 	m.info["Storage"] = report
-	if e != nil {
-		return false
-	}
-	for _, b := range report.Backends {
-		if b.ID == m.s.Backend {
-			return b.ArchiveAllowed
+	if e == nil {
+		for _, t := range report.Targets {
+			if t.Name == m.s.Backend {
+				return t.Strategy != "direct" || report.Status[t.Name].Ready
+			}
 		}
 	}
 	return false
 }
+
 func (m *management) botTest(ctx context.Context) (any, error) {
 	_, token := m.secrets(m.state.Current)
 	if token == "" || m.proxyCheck(ctx) != nil {
@@ -163,7 +151,7 @@ func (m *management) botTest(ctx context.Context) (any, error) {
 }
 func (m *management) check(ctx context.Context) (map[string]bool, bool) {
 	s := m.s
-	checks := map[string]bool{"database": s.q.DB != nil, "storage": m.storageStatus(ctx)}
+	checks := map[string]bool{"database": s.q.DB != nil, "storage": m.storageStatus()}
 	v, e := s.Version(ctx)
 	m.info["TDL"] = v
 	checks["tdl"] = e == nil

@@ -7,13 +7,13 @@
 - `deploy/v2rayn/`：基于**官方 WebAPI release ZIP** 的独立容器封装。
 - `docs/proxy.md`：本文。
 
-仓库主镜像不包含 WebAPI；WebAPI 只作为独立的本地镜像构建。
+主镜像不包含 WebAPI。发布工作流提供独立的多架构 WebAPI 镜像，部署步骤见[部署教程](deployment.md)。
 
 ## 1. 部署参数（先看这里）
 
 | 项目 | 值 |
 | --- | --- |
-| 镜像名 | `localhost/televault-v2rayn:8.0.5` |
+| 镜像名 | `ghcr.io/100pangci/televault-v2rayn:8.0.5` |
 | WebAPI | 容器内 `5080/tcp`，`http://<host>:5080` |
 | 代理入口 | 容器内 `10808/tcp` 与 `10808/udp`，mixed HTTP/SOCKS |
 | 持久目录 | `/data`（容器 UID/GID `10001:10001`） |
@@ -150,60 +150,15 @@ ZIP 解压后为扁平目录（无顶层文件夹）：`v2rayN.WebAPI`、
 `v2rayN.WebAPI.build.json`、`.env.example`、`bin/xray/xray`、
 `bin/sing_box/sing-box`、`bin/mihomo/mihomo`、Geo 数据等。构建时逐一检查这些文件。
 
-### 4.2 构建
+### 4.2 部署方式
 
-```sh
-docker build -f deploy/v2rayn/Containerfile \
-  --build-arg RID=linux-x64 \
-  -t localhost/televault-v2rayn:8.0.5 \
-  deploy/v2rayn
-```
+一般使用 [Docker Compose 或 Quadlet](deployment.md)。只有代理加入出站网络；TeleVault 只在隔离网络使用 `socks5://v2rayn:10808`、`http://v2rayn:5080`，可在网页修改实际端点。
 
-Podman 使用相同参数（`podman build ...`）。ARM64 NAS 将 `RID` 改为
-`linux-arm64`。
+只需独立代理时，使用 `deploy/v2rayn/compose.yaml` 并提供 `V2RAYN_WEB_API_KEY`，该示例将管理 API 和 SOCKS 绑定在宿主机回环。需要接入已有 TeleVault 的内部网络时，请按已有代理模式连接容器。不要在同一主机同时启动两套使用相同端口、数据卷的代理。
 
-### 4.3 Compose
+开发者可用 `docker build -f deploy/v2rayn/Containerfile -t localhost/televault-v2rayn:8.0.5 deploy/v2rayn` 构建本机架构。多架构构建使用 Buildx 的 `--platform linux/amd64,linux/arm64`；镜像按 `TARGETARCH` 选择上游资产。
 
-```sh
-cp deploy/v2rayn/.env.example deploy/v2rayn/.env
-# 编辑 .env：V2RAYN_WEB_API_KEY_FILE 指向宿主机上的原始 key 文件
-docker compose --env-file deploy/v2rayn/.env \
-  -f deploy/v2rayn/compose.yaml up -d --build
-```
-
-Compose 将 key 作为 secret 挂载到 `/run/secrets/v2rayn_web_api_key`，并把
-`v2rayn-data` 命名卷挂到 `/data`。默认只发布到宿主机回环：
-
-- `127.0.0.1:5080` → 管理 API
-- `127.0.0.1:10808`（TCP/UDP）→ 代理
-
-### 4.4 Podman 直接运行
-
-```sh
-printf '%s' "$(cat /secure/path/v2rayn.key)" | podman secret create v2rayn_web_api_key -
-podman volume create televault-v2rayn-data
-
-podman run -d --name televault-v2rayn --restart=unless-stopped \
-  -p 127.0.0.1:5080:5080/tcp \
-  -p 127.0.0.1:10808:10808/tcp -p 127.0.0.1:10808:10808/udp \
-  -v televault-v2rayn-data:/data:Z,U \
-  --secret v2rayn_web_api_key,type=mount \
-  -e V2RAYN_WEB_API_KEY_FILE=/run/secrets/v2rayn_web_api_key \
-  localhost/televault-v2rayn:8.0.5
-```
-
-`:U` 让 Podman 把卷属主调整为容器用户 `10001`。若使用 bind mount，必须自行
-`chown 10001:10001`，否则入口脚本无法创建数据目录和 Core 链接。
-
-Quadlet 可复用这些约定：镜像 `localhost/televault-v2rayn:8.0.5`、
-`PublishPort=127.0.0.1:5080:5080/tcp`、`PublishPort=127.0.0.1:10808:10808/tcp`、
-`PublishPort=127.0.0.1:10808:10808/udp`、`Volume=televault-v2rayn-data:/data:Z,U`、
-`Secret=v2rayn_web_api_key,type=mount`、`Environment=V2RAYN_WEB_API_KEY_FILE=/run/secrets/v2rayn_web_api_key`。
-仓库中的 `deploy/quadlet/v2rayn.container` 同时接入内部网络 `vault.network`
-（`televault-internal`）和出站网络 `vault-out.network`（`televault-egress`）；主程序默认以
-`socks5://v2rayn:10808`、`http://v2rayn:5080` 连接，可在网页中修改。
-
-### 4.5 环境变量
+### 4.3 环境变量
 
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
@@ -223,7 +178,7 @@ Quadlet 可复用这些约定：镜像 `localhost/televault-v2rayn:8.0.5`、
 `/data/v2rayN/bin -> /app/bin` 符号链接；这修复了直接使用上游 Containerfile 时
 Core 查找路径与数据目录不一致的问题。
 
-### 4.6 验证
+### 4.4 验证
 
 ```sh
 curl -fsS http://127.0.0.1:5080/api/health
@@ -233,8 +188,8 @@ curl -fsS http://127.0.0.1:5080/api/health
 回环请求的响应头还包含 `X-v2rayn-Webapi-Version: 8.0.5` 与 Core 状态。日志：
 
 ```sh
-docker logs -f televault-v2rayn
-# 或 podman logs -f televault-v2rayn
+docker compose -f deploy/compose/compose.yaml logs -f v2rayn
+# 或 podman logs -f v2rayn
 ```
 
 容器内 Management Key 无效/缺失时入口脚本会直接退出；WebAPI 自身也会拒绝
@@ -252,27 +207,9 @@ docker logs -f televault-v2rayn
 4. Bot API 使用 `NewHTTPClient(socksURL, timeout)` 建立 HTTP 客户端，且 `socksURL` 必须与 `Check` 传入的完全相同；所有 tdl 命令都显式传 `--proxy socks5://...`。不得给 Telegram 客户端配置未代理的备用 transport。
 5. 定期重跑 `Check`；失败时暂停/中断下载，恢复后重新验证再继续。`Current` 单独使用不能证明 Core 存活。
 
-## 6. 测试记录
+## 6. 验收
 
-测试环境与结果（本次交付）：
-
-- Go 工具链 1.27.5（模块声明 `go 1.27.5`，未修改 `go.mod`）。
-- `go test ./internal/proxy -count=1`：通过。
-- `go vet ./internal/proxy`：通过。
-- 单元测试使用本地 fake WebAPI 与 fake SOCKS5，覆盖登录/订阅/切换、活动路由审计（安全、直连、其他节点、未知类别、启用的 Core 模板）、`Check`（Core 未运行、节点不一致、监听端口不一致、未知路由、SOCKS5 拒绝/探测成功）以及 SOCKS5 认证和 `NewHTTPClient` 强制代理。
-- 官方 Windows 8.0.5 WebAPI release（SHA-256
-  `79df60ce04ac6eec2a47227dbda03fd44a9c559e1c191904817a1e2d3f089a06`）
-  真实运行集成测试：`Health`、登录、`Nodes`、`Subscribe`（首次创建、同 URL
-  复用、空订阅返回 `ErrNoNodes`）、`Current`、`Switch` 全部通过；另验证了在选中
-  订阅分组后 `Nodes` 仍返回全部分组（空 `subscriptionId`），以及 `Switch`
-  不存在的 ID 返回 HTTP 409 / `profile_not_found`。`/api/health` 回报
-  `X-v2rayn-Webapi-Version: 8.0.5`，`Switch` 后 Core 状态为 `running`，
-  Xray 26.11.9 在独立端口 `127.0.0.1:15084` 监听。
-- 官方 Linux x64 与 arm64 ZIP 已下载并核对 SHA-256、ZIP 目录、文件权限和
-  x64 ELF 头；x64 的 `v2rayN.WebAPI.build.json` 为
-  `{"version":"8.0.5","commit":"c564ea0a83ef83833766a1245f1ea771342332bf","rid":"linux-x64"}`。
-- 当前环境没有 Docker/Podman，因此未实际执行容器构建/启动；Containerfile 的
-  下载、校验、解压、文件检查步骤与已验证的官方 ZIP 一致。
+`go test ./internal/proxy` 用本地 WebAPI 与 SOCKS5 替身检查路由审计、节点状态、订阅和失败时禁止直连。`bash scripts/ci-webapi.sh` 在无公网出口的临时 Docker 容器内验证真实 WebAPI。更多步骤见[验收清单](acceptance.md)。
 
 复现集成测试：
 

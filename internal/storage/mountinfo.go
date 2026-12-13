@@ -63,7 +63,7 @@ func parseMountInfoLine(line string) (mountEntry, error) {
 	if err != nil {
 		return mountEntry{}, errors.New("invalid parent ID")
 	}
-	major, minor, err := parseDevice(fields[2])
+	major, minor, err := parseDeviceField(fields[2])
 	if err != nil {
 		return mountEntry{}, err
 	}
@@ -113,7 +113,7 @@ func parseMountInfoLine(line string) (mountEntry, error) {
 	}, nil
 }
 
-func parseDevice(value string) (uint32, uint32, error) {
+func parseDeviceField(value string) (uint32, uint32, error) {
 	parts := strings.Split(value, ":")
 	if len(parts) != 2 {
 		return 0, 0, errors.New("invalid device")
@@ -150,20 +150,74 @@ func unescapeMountField(value string) (string, error) {
 	return builder.String(), nil
 }
 
-func findMount(entries []mountEntry, mountPoint string) (mountEntry, error) {
-	var found *mountEntry
+// coversMount reports whether mountPoint is name itself or an ancestor of it.
+func coversMount(mountPoint, name string) bool {
+	if mountPoint == "/" {
+		return strings.HasPrefix(name, "/")
+	}
+	return name == mountPoint || strings.HasPrefix(name, mountPoint+"/")
+}
+
+// findMount selects the exact mount point matching an already-open directory.
+// The statx mount ID disambiguates stacked mounts; without it, duplicate mount
+// points are rejected as ambiguous.
+func findMount(entries []mountEntry, mountPoint string, mountID uint64, hasMountID bool) (mountEntry, error) {
+	var matches []mountEntry
+	for _, entry := range entries {
+		if entry.MountPoint == mountPoint {
+			matches = append(matches, entry)
+		}
+	}
+	if hasMountID {
+		for _, entry := range matches {
+			if entry.ID == mountID {
+				return entry, nil
+			}
+		}
+		if len(matches) > 0 {
+			return mountEntry{}, errors.New("open directory does not match the mount table entry")
+		}
+		return mountEntry{}, errors.New("target is not a mount point")
+	}
+	switch len(matches) {
+	case 0:
+		return mountEntry{}, errors.New("target is not a mount point")
+	case 1:
+		return matches[0], nil
+	default:
+		return mountEntry{}, errors.New("target mount point is ambiguous")
+	}
+}
+
+// coveringMount selects the mount that contains name. If the open directory's
+// mount ID is known, it is authoritative; otherwise the longest matching mount
+// point wins.
+func coveringMount(entries []mountEntry, name string, mountID uint64, hasMountID bool) (mountEntry, error) {
+	if hasMountID {
+		for _, entry := range entries {
+			if entry.ID == mountID && coversMount(entry.MountPoint, name) {
+				return entry, nil
+			}
+		}
+		return mountEntry{}, errors.New("open directory is missing from the mount table")
+	}
+	var selected *mountEntry
 	for index := range entries {
-		if entries[index].MountPoint != mountPoint {
+		entry := &entries[index]
+		if !coversMount(entry.MountPoint, name) {
 			continue
 		}
-		if found != nil {
-			return mountEntry{}, errors.New("ambiguous mount point")
+		if selected == nil || len(entry.MountPoint) > len(selected.MountPoint) {
+			copy := *entry
+			selected = &copy
+			continue
 		}
-		entry := entries[index]
-		found = &entry
+		if len(entry.MountPoint) == len(selected.MountPoint) && entry.MountPoint != selected.MountPoint {
+			return mountEntry{}, errors.New("mount table is ambiguous")
+		}
 	}
-	if found == nil {
-		return mountEntry{}, errors.New("mount point is not mounted")
+	if selected == nil {
+		return mountEntry{}, errors.New("path is missing from the mount table")
 	}
-	return *found, nil
+	return *selected, nil
 }

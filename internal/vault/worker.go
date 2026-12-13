@@ -21,6 +21,9 @@ import (
 )
 
 type service struct {
+	archiveMu   sync.RWMutex // exclude target edits during decisions and writes
+	progress    atomic.Pointer[archiveProgress]
+	probeTarget func(storage.Target) (storage.Status, error)
 	Config
 	q        queue
 	api      *proxy.Client
@@ -304,16 +307,59 @@ func (s *service) archive(ctx context.Context, j job) error {
 			return e
 		}
 		request := storage.Request{Task: j.ID, Name: f.Name, Backend: j.Backend, Size: f.Size, SHA256: f.SHA}
-		receipt, e := storage.Call(ctx, s.Socket, request)
-		if e != nil || !storage.MatchesReceipt(receipt, request) {
-			return errStorage
-		}
-		if e = changed(s.q.Exec(`UPDATE files SET receipt=? WHERE job=? AND name=? AND receipt IS NULL`, receipt, j.ID, f.Name)); e != nil {
+		if e = s.commitFile(ctx, request); e != nil {
 			return e
 		}
 	}
 	return ctx.Err()
 }
+
+// Pin the task directory during cleanup; never follow a replaced path outside staging.
+func removeCommitted(root *os.Root, id string, f file) error {
+	d, err := root.Lstat(id)
+	if err != nil {
+		return err
+	}
+	if !d.IsDir() {
+		return invalid
+	}
+	task, err := root.OpenRoot(id)
+	if err != nil {
+		return err
+	}
+	defer task.Close()
+	pinned, err := task.Stat(".")
+	if err != nil || !os.SameFile(d, pinned) {
+		return invalid
+	}
+	before, err := task.Lstat(f.Name)
+	if err != nil {
+		return err
+	}
+	if !before.Mode().IsRegular() || before.Size() != f.Size {
+		return invalid
+	}
+	in, err := task.Open(f.Name)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	info, err := in.Stat()
+	if err != nil || !os.SameFile(before, info) {
+		return invalid
+	}
+	h := sha256.New()
+	n, err := io.Copy(h, in)
+	if err != nil || n != f.Size || hex.EncodeToString(h.Sum(nil)) != f.SHA {
+		return invalid
+	}
+	after, err := task.Lstat(f.Name)
+	if err != nil || !os.SameFile(info, after) {
+		return invalid
+	}
+	return task.Remove(f.Name)
+}
+
 func (s *service) cleanup() error {
 	var id string
 	var f file
@@ -324,20 +370,17 @@ func (s *service) cleanup() error {
 	if !ident.MatchString(id) || filepath.Base(f.Name) != f.Name || !filepath.IsLocal(f.Name) {
 		return invalid
 	}
-	path := filepath.Join(s.Stage, id, f.Name)
-	got, e := digest(path)
-	if e == nil {
-		if got != f {
-			return invalid
-		}
-		e = os.Remove(path)
+	root, e := os.OpenRoot(s.Stage)
+	if e != nil {
+		return e
 	}
-	if e != nil && !os.IsNotExist(e) {
+	defer root.Close()
+	if e = removeCommitted(root, id, f); e != nil && !os.IsNotExist(e) {
 		return e
 	}
 	_, e = s.q.Exec(`UPDATE files SET cleaned=1 WHERE job=? AND name=?`, id, f.Name)
 	if e == nil {
-		_ = os.Remove(filepath.Dir(path))
+		_ = root.Remove(id)
 		_ = os.Remove(filepath.Join(s.Data, id+".json"))
 		_, _ = s.q.Exec(`UPDATE jobs SET cleaned=1,updated=unixepoch() WHERE id=? AND NOT EXISTS(SELECT 1 FROM files WHERE job=? AND cleaned=0)`, id, id)
 	}
@@ -360,7 +403,10 @@ func (s *service) archives(ctx context.Context) {
 			if code == CodeInternal || code == CodeInvalid {
 				code = CodeStorage
 			}
-			_, _ = s.q.Exec(`UPDATE jobs SET state='WAITING_FOR_VOLUME',due=unixepoch()+60,error=?,speed=0,updated=unixepoch() WHERE id=? AND state='ARCHIVING'`, string(code), j.ID)
+			_, _ = s.q.Exec(`UPDATE jobs SET state='WAITING_FOR_VOLUME',due=unixepoch()+10,error=?,speed=0,updated=unixepoch() WHERE id=? AND state='ARCHIVING'`, string(code), j.ID)
+			if code == j.Error {
+				continue
+			}
 		}
 		s.notify(ctx, j)
 	}

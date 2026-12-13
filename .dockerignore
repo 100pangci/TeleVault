@@ -16,8 +16,7 @@
 # The frontend is installed and compiled inside the image. Never send local
 # dependencies, test output or a previous build to the daemon.
 web/node_modules/
-web/tests/
-web/playwright.config.ts
+web/*.spec.ts
 web/dist/
 web/test-results/
 web/playwright-report/

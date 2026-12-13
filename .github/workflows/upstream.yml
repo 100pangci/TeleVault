@@ -68,7 +68,7 @@ jobs:
           fi
       - name: Save tested changes only
         if: steps.diff.outputs.changed == 'true'
-        run: git diff -- internal/vault/tdl.go scripts/fetch-tdl.sh deploy/v2rayn/Containerfile deploy/v2rayn/compose.yaml deploy/quadlet/v2rayn.container README.md README.zh-CN.md THIRD_PARTY.md docs/acceptance.md docs/proxy.md > "$RUNNER_TEMP/pins.patch"
+        run: git diff -- Containerfile internal/vault/tdl.go scripts/fetch-tdl.sh deploy/v2rayn/Containerfile deploy/v2rayn/compose.yaml deploy/quadlet/v2rayn.container deploy/compose/compose.yaml deploy/compose/.env.example README.md README.zh-CN.md THIRD_PARTY.md docs/acceptance.md docs/proxy.md > "$RUNNER_TEMP/pins.patch"
       - uses: actions/upload-artifact@v4
         if: steps.diff.outputs.changed == 'true'
         with:

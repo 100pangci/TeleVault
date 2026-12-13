@@ -12,156 +12,214 @@ import (
 	"io"
 	"math"
 	"os"
-	"path"
 	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
 )
 
-type dirPolicy int
+func openAbsoluteDirectory(name string) (int, error) {
+	if name == "" || name[0] != '/' || name == "/" {
+		return -1, errors.New("expected a non-root absolute directory")
+	}
+	return openDirectoryAllowRoot(name)
+}
 
-const (
-	dirAny dirPolicy = iota
-	dirTrusted
-	dirPrivate
-)
+// openDirectoryAllowRoot additionally accepts "/" for parent-directory
+// inspection.
+func openDirectoryAllowRoot(name string) (int, error) {
+	if name == "/" {
+		fd, err := unix.Open("/", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+		if err != nil {
+			return -1, fmt.Errorf("open filesystem root: %w", err)
+		}
+		return fd, nil
+	}
+	if name == "" || name[0] != '/' {
+		return -1, errors.New("expected an absolute directory")
+	}
+	root, err := unix.Open("/", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return -1, fmt.Errorf("open filesystem root: %w", err)
+	}
+	defer unix.Close(root)
+	relative := strings.TrimPrefix(name, "/")
+	fd, err := unix.Openat2(root, relative, &unix.OpenHow{
+		Flags:   unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC,
+		Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS,
+	})
+	if err == nil {
+		return fd, nil
+	}
+	if !errors.Is(err, unix.ENOSYS) && !errors.Is(err, unix.EINVAL) && !errors.Is(err, unix.EOPNOTSUPP) {
+		return -1, fmt.Errorf("open directory: %w", err)
+	}
+	return openAbsoluteDirectoryFallback(name)
+}
 
-func openDirectory(name string, create bool, policy dirPolicy) (int, error) {
+// openAbsoluteDirectoryFallback walks one component at a time with O_NOFOLLOW
+// for kernels without openat2 support.
+func openAbsoluteDirectoryFallback(name string) (int, error) {
+	fd, err := unix.Open("/", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return -1, fmt.Errorf("open filesystem root: %w", err)
+	}
+	for _, part := range strings.Split(strings.TrimPrefix(name, "/"), "/") {
+		next, openErr := unix.Openat(fd, part,
+			unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+		unix.Close(fd)
+		if openErr != nil {
+			return -1, fmt.Errorf("open directory component %q: %w", part, openErr)
+		}
+		fd = next
+	}
+	return fd, nil
+}
+
+func validChildName(name string) bool {
+	return name != "" && name != "." && name != ".." &&
+		!strings.ContainsAny(name, "/\\\x00") && len(name) <= 255
+}
+
+// openChildDirectory opens or creates one directory entry below parent.
+// noXDev refuses crossing into another mount, which keeps archive writes on
+// the verified target filesystem.
+func openChildDirectory(parent int, name string, create bool, noXDev bool) (int, error) {
+	if !validChildName(name) {
+		return -1, errors.New("invalid directory name")
+	}
+	resolve := uint64(unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS)
+	if noXDev {
+		resolve |= unix.RESOLVE_NO_XDEV
+	}
+	how := &unix.OpenHow{
+		Flags:   unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC,
+		Resolve: resolve,
+	}
+	fd, err := unix.Openat2(parent, name, how)
+	if errors.Is(err, unix.ENOENT) && create {
+		if mkdirErr := unix.Mkdirat(parent, name, 0o750); mkdirErr != nil {
+			if !errors.Is(mkdirErr, unix.EEXIST) {
+				return -1, fmt.Errorf("create directory: %w", mkdirErr)
+			}
+		} else {
+			if syncErr := syncDirectory(parent); syncErr != nil {
+				return -1, fmt.Errorf("synchronize parent directory: %w", syncErr)
+			}
+		}
+		fd, err = unix.Openat2(parent, name, how)
+	}
+	if err == nil {
+		return fd, nil
+	}
+	if !errors.Is(err, unix.ENOSYS) && !errors.Is(err, unix.EINVAL) && !errors.Is(err, unix.EOPNOTSUPP) {
+		return -1, fmt.Errorf("open directory: %w", err)
+	}
+	return openChildDirectoryFallback(parent, name, create, noXDev)
+}
+
+func openChildDirectoryFallback(parent int, name string, create bool, noXDev bool) (int, error) {
 	if create {
-		if err := os.MkdirAll(name, 0o700); err != nil {
-			return -1, fmt.Errorf("create directory: %w", err)
+		if err := unix.Mkdirat(parent, name, 0o750); err != nil {
+			if !errors.Is(err, unix.EEXIST) {
+				return -1, fmt.Errorf("create directory: %w", err)
+			}
+		} else {
+			if syncErr := syncDirectory(parent); syncErr != nil {
+				return -1, fmt.Errorf("synchronize parent directory: %w", syncErr)
+			}
 		}
 	}
-	fd, err := unix.Open(name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	fd, err := unix.Openat(parent, name,
+		unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
 	if err != nil {
 		return -1, fmt.Errorf("open directory: %w", err)
 	}
-	var info unix.Stat_t
-	if err := unix.Fstat(fd, &info); err != nil {
-		unix.Close(fd)
-		return -1, fmt.Errorf("stat directory: %w", err)
-	}
-	if info.Mode&unix.S_IFMT != unix.S_IFDIR {
-		unix.Close(fd)
-		return -1, errors.New("not a directory")
-	}
-	switch policy {
-	case dirPrivate:
-		if info.Uid != uint32(os.Geteuid()) || info.Mode&0o077 != 0 {
+	if noXDev {
+		parentMount, parentOK := statMountID(parent)
+		childMount, childOK := statMountID(fd)
+		if !parentOK || !childOK || parentMount != childMount {
 			unix.Close(fd)
-			return -1, errors.New("directory must be private and owned by the agent")
-		}
-	case dirTrusted:
-		if info.Mode&0o022 != 0 {
-			unix.Close(fd)
-			return -1, errors.New("directory must not be writable by group or others")
+			return -1, errors.New("directory crosses a mount point")
 		}
 	}
 	return fd, nil
 }
 
-func openDirectoryAt(parent int, name string) (int, error) {
-	fd, err := unix.Openat2(parent, name, &unix.OpenHow{
-		Flags:   unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC | unix.O_NOFOLLOW,
-		Resolve: unix.RESOLVE_NO_XDEV | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_BENEATH,
-	})
+func statMountID(fd int) (uint64, bool) {
+	var info unix.Statx_t
+	if err := unix.Statx(fd, "", unix.AT_EMPTY_PATH, unix.STATX_MNT_ID, &info); err != nil {
+		return 0, false
+	}
+	if info.Mask&unix.STATX_MNT_ID == 0 || info.Mnt_id == 0 {
+		return 0, false
+	}
+	return info.Mnt_id, true
+}
+
+// statUniqueMountID asks for the kernel's globally unique mount ID (Linux
+// 6.8+). The field is absent on older kernels, in which case the caller falls
+// back to the namespace mount ID plus the boot ID.
+func statUniqueMountID(fd int) (uint64, bool) {
+	var info unix.Statx_t
+	if err := unix.Statx(fd, "", unix.AT_EMPTY_PATH, unix.STATX_MNT_ID_UNIQUE, &info); err != nil {
+		return 0, false
+	}
+	if info.Mask&unix.STATX_MNT_ID_UNIQUE == 0 || info.Mnt_id == 0 {
+		return 0, false
+	}
+	return info.Mnt_id, true
+}
+
+func currentBootID() (string, error) {
+	data, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
 	if err != nil {
-		return -1, err
+		return "", fmt.Errorf("read boot ID: %w", err)
 	}
-	var info unix.Stat_t
-	if err := unix.Fstat(fd, &info); err != nil {
-		unix.Close(fd)
-		return -1, err
+	value := strings.TrimSpace(string(data))
+	if len(value) < 8 || len(value) > 128 || unsafeText(value) ||
+		strings.ContainsAny(value, "/\\\x00") {
+		return "", errors.New("invalid boot ID")
 	}
-	if info.Mode&unix.S_IFMT != unix.S_IFDIR {
-		unix.Close(fd)
-		return -1, errors.New("not a directory")
-	}
-	return fd, nil
+	return value, nil
 }
 
-func openSubdirectory(rootFD int, subdirectory string, create bool) (int, error) {
-	current, err := unix.Openat(rootFD, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return -1, fmt.Errorf("copy mount directory handle: %w", err)
+func clampBytes(value uint64) int64 {
+	if value > math.MaxInt64 {
+		return math.MaxInt64
 	}
-	for _, component := range splitSubdirectory(subdirectory) {
-		next, openErr := openDirectoryAt(current, component)
-		if openErr != nil && errors.Is(openErr, unix.ENOENT) && create {
-			if mkdirErr := unix.Mkdirat(current, component, 0o750); mkdirErr != nil && !errors.Is(mkdirErr, unix.EEXIST) {
-				unix.Close(current)
-				return -1, fmt.Errorf("create destination: %w", mkdirErr)
-			}
-			next, openErr = openDirectoryAt(current, component)
-		}
-		unix.Close(current)
-		if openErr != nil {
-			return -1, fmt.Errorf("open destination: %w", openErr)
-		}
-		current = next
-	}
-	return current, nil
+	return int64(value)
 }
 
-func splitSubdirectory(value string) []string {
-	var parts []string
-	start := 0
-	for index := 0; index <= len(value); index++ {
-		if index == len(value) || value[index] == '/' {
-			parts = append(parts, value[start:index])
-			start = index + 1
-		}
+func multiplyBytes(count uint64, unit int64) uint64 {
+	if unit <= 0 {
+		return 0
 	}
-	return parts
+	if count > math.MaxUint64/uint64(unit) {
+		return math.MaxUint64
+	}
+	return count * uint64(unit)
 }
 
-type sourceFile struct {
-	file *os.File
-	info unix.Stat_t
+func statFilesystem(fd int) (free, total int64, readOnly bool, err error) {
+	var filesystem unix.Statfs_t
+	if err := unix.Fstatfs(fd, &filesystem); err != nil {
+		return 0, 0, false, fmt.Errorf("inspect filesystem: %w", err)
+	}
+	unit := filesystem.Frsize
+	if unit <= 0 {
+		unit = filesystem.Bsize
+	}
+	free = clampBytes(multiplyBytes(filesystem.Bavail, unit))
+	total = clampBytes(multiplyBytes(filesystem.Blocks, unit))
+	return free, total, filesystem.Flags&unix.ST_RDONLY != 0, nil
 }
 
-func openSource(stagingFD int, request Request) (*sourceFile, error) {
-	taskFD, err := openDirectoryAt(stagingFD, request.Task)
-	if err != nil {
-		return nil, fmt.Errorf("open task directory: %w", err)
+func checkWritableAccess(fd int) error {
+	if err := unix.Faccessat(fd, ".", unix.W_OK|unix.X_OK, unix.AT_EACCESS); err != nil {
+		return fmt.Errorf("destination is not writable: %w", err)
 	}
-	defer unix.Close(taskFD)
-	fd, err := unix.Openat(taskFD, request.Name, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
-	if err != nil {
-		return nil, fmt.Errorf("open staged file: %w", err)
-	}
-	var info unix.Stat_t
-	if err := unix.Fstat(fd, &info); err != nil {
-		unix.Close(fd)
-		return nil, fmt.Errorf("stat staged file: %w", err)
-	}
-	if info.Mode&unix.S_IFMT != unix.S_IFREG {
-		unix.Close(fd)
-		return nil, errors.New("staged path is not a regular file")
-	}
-	if info.Size < 0 || info.Size != request.Size {
-		unix.Close(fd)
-		return nil, errors.New("staged file size does not match the request")
-	}
-	file := os.NewFile(uintptr(fd), request.Name)
-	if file == nil {
-		unix.Close(fd)
-		return nil, errors.New("invalid staged file descriptor")
-	}
-	return &sourceFile{file: file, info: info}, nil
-}
-
-type contextReader struct {
-	ctx    context.Context
-	reader io.Reader
-}
-
-func (r *contextReader) Read(buffer []byte) (int, error) {
-	if err := r.ctx.Err(); err != nil {
-		return 0, err
-	}
-	return r.reader.Read(buffer)
+	return nil
 }
 
 func randomHex(bytesCount int) (string, error) {
@@ -184,10 +242,104 @@ func temporaryName(task string) (string, error) {
 	return fmt.Sprintf(".televault-%s-%s.tmp", prefix, suffix), nil
 }
 
-// copyToTemp writes below the fixed destination directory handle, verifies the
-// digest while copying, then synchronizes the temporary file before any
-// commit attempt. The caller owns cleanup of the returned temporary name.
-func copyToTemp(ctx context.Context, source *sourceFile, destinationFD int, request Request) (string, error) {
+type contextReader struct {
+	ctx    context.Context
+	reader io.Reader
+}
+
+func (r *contextReader) Read(buffer []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.reader.Read(buffer)
+}
+
+const (
+	copyRecheckBytes    = 16 << 20
+	copyRecheckInterval = 2 * time.Second
+)
+
+// checkingReader revalidates the target periodically while a large file is
+// copied. A mount or directory swap aborts the copy before commit.
+type checkingReader struct {
+	ctx     context.Context
+	reader  io.Reader
+	check   func() error
+	amount  int64
+	checked time.Time
+}
+
+func (r *checkingReader) Read(buffer []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	if r.check != nil && (r.amount >= copyRecheckBytes || time.Since(r.checked) >= copyRecheckInterval) {
+		if err := r.check(); err != nil {
+			return 0, err
+		}
+		r.amount = 0
+		r.checked = time.Now()
+	}
+	read, err := r.reader.Read(buffer)
+	r.amount += int64(read)
+	return read, err
+}
+
+func openStagedFile(stageFD int, request Request) (*os.File, unix.Stat_t, error) {
+	taskFD, err := openChildDirectory(stageFD, request.Task, false, true)
+	if err != nil {
+		return nil, unix.Stat_t{}, fmt.Errorf("open task directory: %w", err)
+	}
+	defer unix.Close(taskFD)
+	fd, err := unix.Openat(taskFD, request.Name,
+		unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, unix.Stat_t{}, fmt.Errorf("open staged file: %w", err)
+	}
+	var info unix.Stat_t
+	if err := unix.Fstat(fd, &info); err != nil {
+		unix.Close(fd)
+		return nil, unix.Stat_t{}, fmt.Errorf("stat staged file: %w", err)
+	}
+	if info.Mode&unix.S_IFMT != unix.S_IFREG {
+		unix.Close(fd)
+		return nil, unix.Stat_t{}, errors.New("staged path is not a regular file")
+	}
+	if info.Size < 0 || info.Size != request.Size {
+		unix.Close(fd)
+		return nil, unix.Stat_t{}, errors.New("staged file size does not match the request")
+	}
+	file := os.NewFile(uintptr(fd), request.Name)
+	if file == nil {
+		unix.Close(fd)
+		return nil, unix.Stat_t{}, errors.New("invalid staged file descriptor")
+	}
+	return file, info, nil
+}
+
+type progressWriter struct {
+	writer   io.Writer
+	progress func(int64)
+	written  int64
+}
+
+func (w *progressWriter) Write(buffer []byte) (int, error) {
+	written, err := w.writer.Write(buffer)
+	if written > 0 {
+		w.written += int64(written)
+		if w.progress != nil {
+			w.progress(w.written)
+		}
+	}
+	return written, err
+}
+
+// copyToTemp writes below the already-verified task directory, hashes while
+// copying, and synchronizes the bytes before any commit attempt. The check
+// callback revalidates the target periodically during long copies; progress is
+// called with the cumulative copied byte count after each successful write.
+// The caller owns cleanup of the returned temporary name.
+func copyToTemp(ctx context.Context, source *os.File, destinationFD int, request Request, progress func(int64), check func() error) (string, error) {
 	if request.Size == math.MaxInt64 {
 		return "", errors.New("staged file is too large")
 	}
@@ -217,8 +369,16 @@ func copyToTemp(ctx context.Context, source *sourceFile, destinationFD int, requ
 	}()
 
 	hasher := sha256.New()
-	limited := io.LimitReader(&contextReader{ctx: ctx, reader: source.file}, request.Size+1)
-	written, err := io.CopyBuffer(io.MultiWriter(file, hasher), limited, make([]byte, 1<<20))
+	limited := io.LimitReader(&checkingReader{
+		ctx:    ctx,
+		reader: source,
+		check:  check,
+	}, request.Size+1)
+	writer := io.MultiWriter(file, hasher)
+	if progress != nil {
+		writer = &progressWriter{writer: writer, progress: progress}
+	}
+	written, err := io.CopyBuffer(writer, limited, make([]byte, 1<<20))
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return "", ctxErr
@@ -226,10 +386,10 @@ func copyToTemp(ctx context.Context, source *sourceFile, destinationFD int, requ
 		return "", fmt.Errorf("copy staged file: %w", err)
 	}
 	if written != request.Size {
-		return "", coded(codeSource, errors.New("staged file changed while copying"))
+		return "", errors.New("staged file changed while copying")
 	}
 	if digest := hex.EncodeToString(hasher.Sum(nil)); digest != request.SHA256 {
-		return "", coded(codeSource, errors.New("staged file digest does not match the request"))
+		return "", errors.New("staged file digest does not match the request")
 	}
 	if err := unix.Fchmod(fd, 0o600); err != nil {
 		return "", fmt.Errorf("set temporary file mode: %w", err)
@@ -243,6 +403,44 @@ func copyToTemp(ctx context.Context, source *sourceFile, destinationFD int, requ
 	closed = true
 	cleanup = false
 	return name, nil
+}
+
+// verifyFileAt re-reads name below directoryFD and verifies its size and
+// digest. It is used for both the temporary file and an existing destination.
+func verifyFileAt(ctx context.Context, directoryFD int, name string, size int64, digest string) (unix.Stat_t, error) {
+	fd, err := unix.Openat(directoryFD, name,
+		unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return unix.Stat_t{}, err
+	}
+	file := os.NewFile(uintptr(fd), name)
+	if file == nil {
+		unix.Close(fd)
+		return unix.Stat_t{}, errors.New("invalid file descriptor")
+	}
+	defer file.Close()
+	var info unix.Stat_t
+	if err := unix.Fstat(fd, &info); err != nil {
+		return unix.Stat_t{}, err
+	}
+	if info.Mode&unix.S_IFMT != unix.S_IFREG || info.Size != size {
+		return unix.Stat_t{}, errors.New("archived file has different metadata")
+	}
+	hasher := sha256.New()
+	read, err := io.Copy(hasher, &contextReader{ctx: ctx, reader: file})
+	if err != nil {
+		return unix.Stat_t{}, err
+	}
+	if read != size || hex.EncodeToString(hasher.Sum(nil)) != digest {
+		return unix.Stat_t{}, errors.New("archived file has different content")
+	}
+	// The open descriptor may still refer to the old inode after a replacement.
+	current, err := fileInfoAt(directoryFD, name)
+	if err != nil || current.Dev != info.Dev || current.Ino != info.Ino ||
+		current.Size != size || current.Ctim != info.Ctim || current.Mtim != info.Mtim {
+		return unix.Stat_t{}, errors.New("archived file changed while verifying")
+	}
+	return info, nil
 }
 
 func commitTemporary(preparedFD int, temporary string, committedFD int, finalName string) error {
@@ -282,249 +480,20 @@ func fileInfoAt(directoryFD int, name string) (unix.Stat_t, error) {
 	return info, nil
 }
 
-func verifyFinal(ctx context.Context, directoryFD int, name string, request Request) (unix.Stat_t, error) {
-	fd, err := unix.Openat(directoryFD, name, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
-	if err != nil {
-		return unix.Stat_t{}, err
+// directoryUnchanged proves that name below parent is still the same
+// directory as the open handle captured before the copy.
+func directoryUnchanged(parentFD int, name string, expected unix.Stat_t) error {
+	var current unix.Stat_t
+	if err := unix.Fstatat(parentFD, name, &current, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return fmt.Errorf("destination directory disappeared: %w", err)
 	}
-	file := os.NewFile(uintptr(fd), name)
-	if file == nil {
-		unix.Close(fd)
-		return unix.Stat_t{}, errors.New("invalid archived file descriptor")
-	}
-	defer file.Close()
-	var info unix.Stat_t
-	if err := unix.Fstat(fd, &info); err != nil {
-		return unix.Stat_t{}, err
-	}
-	if info.Mode&unix.S_IFMT != unix.S_IFREG || info.Size != request.Size {
-		return unix.Stat_t{}, errors.New("archived file already exists with different metadata")
-	}
-	hasher := sha256.New()
-	read, err := io.Copy(hasher, &contextReader{ctx: ctx, reader: file})
-	if err != nil {
-		return unix.Stat_t{}, err
-	}
-	if read != request.Size || hex.EncodeToString(hasher.Sum(nil)) != request.SHA256 {
-		return unix.Stat_t{}, errors.New("archived file already exists with different content")
-	}
-	return info, nil
-}
-
-func buildReceipt(backend *Backend, request Request, evidence *targetEvidence, info unix.Stat_t) receipt {
-	value := receipt{
-		Version:     receiptVersion,
-		Task:        request.Task,
-		Backend:     request.Backend,
-		Name:        request.Name,
-		SHA256:      request.SHA256,
-		Size:        request.Size,
-		Destination: path.Join(backend.MountPoint, backend.Subdirectory, request.Name),
-		Mount: receiptMount{
-			ID:     evidence.mountID,
-			Point:  backend.MountPoint,
-			Source: evidence.mountSource,
-			FSType: evidence.fsType,
-		},
-		Committed: time.Unix(info.Mtim.Sec, info.Mtim.Nsec).UTC().Format(time.RFC3339Nano),
-	}
-	if evidence.volume != nil {
-		value.Volume = &receiptVolume{
-			Number: evidence.volume.number,
-			Path:   evidence.volume.path,
-			Device: evidence.volume.device,
-			Inode:  evidence.volume.inode,
-		}
-	}
-	return value
-}
-
-func requiredSpace(size, reserve int64) (uint64, error) {
-	if size < 0 || reserve < 0 {
-		return 0, errors.New("invalid space requirement")
-	}
-	if uint64(size) > math.MaxUint64-uint64(reserve) {
-		return 0, errors.New("space requirement overflow")
-	}
-	return uint64(size) + uint64(reserve), nil
-}
-
-func availableSpace(info *unix.Statfs_t) uint64 {
-	unit := info.Frsize
-	if unit <= 0 {
-		unit = info.Bsize
-	}
-	if unit <= 0 {
-		return 0
-	}
-	if info.Bavail > math.MaxUint64/uint64(unit) {
-		return math.MaxUint64
-	}
-	return info.Bavail * uint64(unit)
-}
-
-func writable(directoryFD int) error {
-	name, err := temporaryName("probe")
-	if err != nil {
-		return err
-	}
-	fd, err := unix.Openat(directoryFD, name,
-		unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0o600)
-	if err != nil {
-		return fmt.Errorf("destination is not writable: %w", err)
-	}
-	if closeErr := unix.Close(fd); closeErr != nil {
-		_ = unix.Unlinkat(directoryFD, name, 0)
-		return fmt.Errorf("destination is not writable: %w", closeErr)
-	}
-	if err := unix.Unlinkat(directoryFD, name, 0); err != nil {
-		return fmt.Errorf("clean writability probe: %w", err)
+	if current.Mode&unix.S_IFMT != unix.S_IFDIR ||
+		current.Dev != expected.Dev || current.Ino != expected.Ino {
+		return errors.New("destination directory changed during archive")
 	}
 	return nil
 }
 
-func (a *Agent) loadReceiptFile(name string) (receipt, []byte, bool, error) {
-	fd, err := unix.Openat(a.receiptsFD, name, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
-	if errors.Is(err, unix.ENOENT) {
-		return receipt{}, nil, false, nil
-	}
-	if err != nil {
-		return receipt{}, nil, false, fmt.Errorf("open receipt: %w", err)
-	}
-	file := os.NewFile(uintptr(fd), name)
-	if file == nil {
-		unix.Close(fd)
-		return receipt{}, nil, false, errors.New("invalid receipt descriptor")
-	}
-	defer file.Close()
-	var info unix.Stat_t
-	if err := unix.Fstat(fd, &info); err != nil {
-		return receipt{}, nil, false, fmt.Errorf("stat receipt: %w", err)
-	}
-	if info.Mode&unix.S_IFMT != unix.S_IFREG || info.Uid != uint32(os.Geteuid()) ||
-		info.Mode&0o077 != 0 || info.Size < 0 || info.Size > 64<<10 {
-		return receipt{}, nil, false, errors.New("unsafe receipt file")
-	}
-	data, err := io.ReadAll(io.LimitReader(file, 64<<10+1))
-	if err != nil {
-		return receipt{}, nil, false, fmt.Errorf("read receipt: %w", err)
-	}
-	value, err := parseReceipt(data)
-	if err != nil {
-		return receipt{}, nil, false, fmt.Errorf("read receipt: %w", err)
-	}
-	return value, data, true, nil
-}
-
-func (a *Agent) loadReceipt(request Request) (receipt, []byte, bool, error) {
-	return a.loadReceiptFile(receiptFile(request.Task, request.Backend, request.Name))
-}
-
-// loadTaskReceipts lists every file-level receipt that belongs to one staging
-// task. This is used by the status query, which has no Name.
-func (a *Agent) loadTaskReceipts(task string) ([]receipt, error) {
-	duplicate, err := unix.Dup(a.receiptsFD)
-	if err != nil {
-		return nil, fmt.Errorf("open receipt directory: %w", err)
-	}
-	if _, err := unix.FcntlInt(uintptr(duplicate), unix.F_SETFD, unix.FD_CLOEXEC); err != nil {
-		unix.Close(duplicate)
-		return nil, fmt.Errorf("open receipt directory: %w", err)
-	}
-	handle := os.NewFile(uintptr(duplicate), "receipts")
-	if handle == nil {
-		unix.Close(duplicate)
-		return nil, errors.New("invalid receipt directory descriptor")
-	}
-	entries, err := handle.ReadDir(-1)
-	handle.Close()
-	if err != nil {
-		return nil, fmt.Errorf("scan receipt directory: %w", err)
-	}
-	prefix := task + "-"
-	var receipts []receipt
-	for _, entry := range entries {
-		name := entry.Name()
-		if !strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, ".json") {
-			continue
-		}
-		value, _, present, err := a.loadReceiptFile(name)
-		if err != nil {
-			return nil, err
-		}
-		if !present {
-			continue
-		}
-		if value.Task != task || receiptFile(value.Task, value.Backend, value.Name) != name {
-			return nil, errors.New("receipt key mismatch")
-		}
-		receipts = append(receipts, value)
-	}
-	return receipts, nil
-}
-
-// storeReceipt atomically installs the first receipt for one staged file. A
-// concurrent or recovered process may already have installed the same
-// request's receipt; that durable value wins and is returned byte-for-byte.
-func (a *Agent) storeReceipt(request Request, data []byte) (string, error) {
-	name := receiptFile(request.Task, request.Backend, request.Name)
-	temporary, err := temporaryName(request.Task)
-	if err != nil {
-		return "", err
-	}
-	fd, err := unix.Openat(a.receiptsFD, temporary,
-		unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0o600)
-	if err != nil {
-		return "", fmt.Errorf("create receipt: %w", err)
-	}
-	file := os.NewFile(uintptr(fd), temporary)
-	if file == nil {
-		unix.Close(fd)
-		return "", errors.New("invalid receipt descriptor")
-	}
-	defer func() {
-		_ = file.Close()
-		_ = unix.Unlinkat(a.receiptsFD, temporary, 0)
-	}()
-	if _, err := file.Write(data); err != nil {
-		return "", fmt.Errorf("write receipt: %w", err)
-	}
-	if err := unix.Fsync(fd); err != nil {
-		return "", fmt.Errorf("synchronize receipt: %w", err)
-	}
-	if err := file.Close(); err != nil {
-		return "", fmt.Errorf("close receipt: %w", err)
-	}
-
-	installed := false
-	if err := unix.Renameat2(a.receiptsFD, temporary, a.receiptsFD, name, uint(unix.RENAME_NOREPLACE)); err == nil {
-		installed = true
-	} else if errors.Is(err, unix.EINVAL) || errors.Is(err, unix.ENOSYS) || errors.Is(err, unix.EOPNOTSUPP) {
-		if linkErr := unix.Linkat(a.receiptsFD, temporary, a.receiptsFD, name, 0); linkErr == nil {
-			installed = true
-			_ = unix.Unlinkat(a.receiptsFD, temporary, 0)
-		} else if !errors.Is(linkErr, unix.EEXIST) {
-			return "", fmt.Errorf("install receipt: %w", linkErr)
-		}
-	} else if !errors.Is(err, unix.EEXIST) {
-		return "", fmt.Errorf("install receipt: %w", err)
-	}
-	_ = unix.Unlinkat(a.receiptsFD, temporary, 0)
-	if installed {
-		if err := syncDirectory(a.receiptsFD); err != nil {
-			return "", fmt.Errorf("synchronize receipt directory: %w", err)
-		}
-	}
-
-	existing, existingData, present, err := a.loadReceipt(request)
-	if err != nil {
-		return "", err
-	}
-	if present {
-		if !receiptMatches(existing, request) {
-			return "", errors.New("conflicting receipt for task")
-		}
-		return string(existingData), nil
-	}
-	return "", errors.New("receipt was not installed")
+func modificationTime(info unix.Stat_t) time.Time {
+	return time.Unix(info.Mtim.Sec, info.Mtim.Nsec).UTC()
 }

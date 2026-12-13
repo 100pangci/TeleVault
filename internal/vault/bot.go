@@ -9,7 +9,6 @@ import (
 	"github.com/go-telegram/bot/models"
 	"slices"
 	"strings"
-	"televault/internal/storage"
 	"time"
 )
 
@@ -271,11 +270,22 @@ func (s *service) handle(ctx context.Context, b *bot.Bot, u *models.Update) {
 			}
 			answer(text(lang, "status", supported, s.online.Load(), node, formatBytes(n), formatBytes(s.MaxBytes)))
 		case "/storage":
-			v, e := storage.Call(ctx, s.Socket, storage.Request{Backend: s.Backend})
+			v, e := s.storageView()
 			if e != nil {
 				return e
 			}
-			answer(text(lang, "storage_report", v))
+			var summary strings.Builder
+			for _, t := range v.Targets {
+				st := v.Status[t.Name]
+				fmt.Fprintf(&summary, "%s %s · %s · ready=%t · %s / %s\n", t.Name, t.Path, t.Strategy, st.Ready, formatBytes(st.Free), formatBytes(st.Total))
+			}
+			answer(text(lang, "storage_report", summary.String()))
+		case "/storage_confirm", "/storage_decline":
+			if !callback || user != s.Owner {
+				return errUnauthorized
+			}
+			notice = "✓"
+			return s.decide(ctx, cmd[1:], arg)
 		case "/flush":
 			if _, e := s.q.Exec("UPDATE jobs SET due=0,updated=unixepoch() WHERE state='WAITING_FOR_VOLUME'"); e != nil {
 				return e

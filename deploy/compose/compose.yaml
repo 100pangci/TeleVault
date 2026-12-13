@@ -1,0 +1,116 @@
+# Independent deployment: TeleVault plus the published v2rayN WebAPI image.
+#
+# Docker is the default engine for this file; rootless Podman deployments
+# should prefer the Quadlet units in deploy/quadlet. Everything is pulled from
+# the published registries: this file never builds on the host.
+#
+#   cp deploy/compose/.env.example deploy/compose/.env   # then edit it
+#   chmod 600 deploy/compose/.env
+#   docker compose -f deploy/compose/compose.yaml up -d
+#
+# The named volumes work out of the box with Docker and Podman. For host
+# directories, SELinux relabelling and rslave mount propagation under /archive,
+# add the host override (rootless Podman Compose also needs
+# TELEVAULT_USERNS_MODE=keep-id:uid=10001,gid=10001):
+#
+#   docker compose -f deploy/compose/compose.yaml \
+#                  -f deploy/compose/compose.host.yaml up -d
+#
+# The v2rayN Management Key is supplied as V2RAYN_WEB_API_KEY in the
+# environment or .env. Compose creates a container file owned by 10001:10001
+# with mode 0400, so the non-root v2rayN process can read it without making a
+# host file world-readable.
+name: televault
+
+services:
+  televault:
+    image: ${TELEVAULT_IMAGE:-ghcr.io/100pangci/televault:latest}
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    # Docker: host. Rootless Podman Compose: keep-id:uid=10001,gid=10001.
+    userns_mode: "${TELEVAULT_USERNS_MODE:-host}"
+    environment:
+      TV_LISTEN: ":8080"
+      TV_DATA: /data
+    ports:
+      # Internal networks have no generic outbound route. The explicit NAT
+      # gateway mode below only gives the bridge a host-side address so this
+      # loopback-published port works; it does not add an Internet route.
+      - "127.0.0.1:${TELEVAULT_HTTP_PORT:-8080}:8080"
+    volumes:
+      - televault-data:/data
+      - televault-staging:/staging
+      - televault-archive:/archive
+    networks:
+      - televault-internal
+
+  v2rayn:
+    image: ${V2RAYN_IMAGE:-ghcr.io/100pangci/televault-v2rayn:8.0.5}
+    restart: unless-stopped
+    stop_grace_period: 30s
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    userns_mode: "${TELEVAULT_USERNS_MODE:-host}"
+    secrets:
+      - source: televault-webapi
+        target: v2rayn_web_api_key
+        uid: "10001"
+        gid: "10001"
+        mode: 0400
+    environment:
+      ASPNETCORE_URLS: http://0.0.0.0:5080
+      V2RAYN_WEB_API_KEY_FILE: /run/secrets/v2rayn_web_api_key
+      V2RAYN_WEB_PROXY_PORT: "10808"
+      V2RAYN_WEB_PROXY_LISTEN_ALL: "true"
+      V2RAYN_WEB_AUTOSTART: "true"
+    ports:
+      # Management stays on host loopback. The SOCKS listener is only used on
+      # the internal network by the TeleVault container.
+      - "127.0.0.1:${TELEVAULT_WEBAPI_PORT:-5080}:5080"
+    volumes:
+      - televault-v2rayn-data:/data
+    networks:
+      televault-internal:
+        aliases:
+          - v2rayn
+      televault-egress: {}
+
+networks:
+  # Fixed names match the Quadlet units and the existing-proxy deployment.
+  # Only TeleVault and the proxy join the internal network. internal:true keeps
+  # the default route out of this network; the NAT gateway mode is the Docker
+  # mechanism for publishing a host-loopback port without giving the container
+  # a generic external route. TeleVault itself is never attached to egress.
+  televault-internal:
+    name: televault-internal
+    internal: true
+    # Docker versions before gateway modes do not know this option; remove the
+    # driver_opts block there if network creation fails. TeleVault still has no
+    # external route either way.
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: nat
+  # v2rayN needs outbound access to Telegram; TeleVault is not attached here.
+  televault-egress:
+    name: televault-egress
+
+volumes:
+  televault-data:
+    name: televault-data
+  televault-staging:
+    name: televault-staging
+  televault-archive:
+    name: televault-archive
+  televault-v2rayn-data:
+    name: televault-v2rayn-data
+
+secrets:
+  # Environment-sourced Compose secrets honour uid/gid/mode with local Docker
+  # Compose. A file-sourced secret would be bind-mounted with the host file's
+  # permissions, which a 10001 process cannot read unless the host file is
+  # explicitly made readable by UID 10001.
+  televault-webapi:
+    environment: V2RAYN_WEB_API_KEY

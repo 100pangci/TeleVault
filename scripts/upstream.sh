@@ -44,7 +44,11 @@ headers=(-H 'Accept: application/vnd.github+json' -H 'User-Agent: televault-upst
 
 old_tdl=$(sed -n 's/^const supported = "\(.*\)"$/\1/p' internal/vault/tdl.go)
 old_v2rayn=$(sed -n 's/^ARG V2RAYN_VERSION=//p' deploy/v2rayn/Containerfile)
+image_tdl=$(sed -n 's/^ARG TDL_VERSION=//p' Containerfile)
 [ -n "$old_tdl" ] || die "cannot read the tdl pin from internal/vault/tdl.go"
+[ -n "$image_tdl" ] || die "cannot read the tdl pin from Containerfile"
+[ "$image_tdl" = "$old_tdl" ] ||
+    die "tdl pins disagree (Go $old_tdl, image $image_tdl)"
 [ -n "$old_v2rayn" ] || die "cannot read the v2rayN pin from deploy/v2rayn/Containerfile"
 
 latest_tag() { # repo asset
@@ -124,6 +128,8 @@ changed=0
 
 if [ "$new_tdl_tag" != "v$old_tdl" ]; then
     new_tdl=${new_tdl_tag#v}
+    old_tdl_sha64=$(sed -n 's/^ARG TDL_SHA256_AMD64=//p' Containerfile)
+    old_tdl_shaarm=$(sed -n 's/^ARG TDL_SHA256_ARM64=//p' Containerfile)
     checksums=$tmp/tdl_checksums.txt
     curl -fsSL --retry 3 "https://github.com/iyear/tdl/releases/download/$new_tdl_tag/tdl_checksums.txt" \
         -o "$checksums" || die "cannot download tdl checksums"
@@ -155,14 +161,27 @@ if [ "$new_tdl_tag" != "v$old_tdl" ]; then
     sed -i "s|v$old_tdl/tdl_Linux_|v$new_tdl/tdl_Linux_|g" scripts/fetch-tdl.sh
     sed -i -E "s|(arch=64bit; sha=)[0-9a-f]{64}|\1$sha64|" scripts/fetch-tdl.sh
     sed -i -E "s|(arch=arm64; sha=)[0-9a-f]{64}|\1$shaarm|" scripts/fetch-tdl.sh
+    # The image bundles the same verified tdl release. Keep its pins in sync
+    # with the development/download pins.
+    sed -i "s|^ARG TDL_VERSION=.*|ARG TDL_VERSION=$new_tdl|" Containerfile
+    sed -i -E "s|^(ARG TDL_SHA256_AMD64=)[0-9a-f]{64}|\1$sha64|" Containerfile
+    sed -i -E "s|^(ARG TDL_SHA256_ARM64=)[0-9a-f]{64}|\1$shaarm|" Containerfile
     replace_version "$old_tdl" "$new_tdl" \
         README.md README.zh-CN.md THIRD_PARTY.md docs/acceptance.md
+    if [ -n "$old_tdl_sha64" ]; then replace_version "$old_tdl_sha64" "$sha64" THIRD_PARTY.md; fi
+    if [ -n "$old_tdl_shaarm" ]; then replace_version "$old_tdl_shaarm" "$shaarm" THIRD_PARTY.md; fi
     printf 'upstream: tdl %s -> %s (CLI compatibility test passed)\n' "$old_tdl" "$new_tdl"
     changed=1
 fi
 
 if [ "$new_v2rayn_tag" != "$old_v2rayn" ]; then
     new_v2rayn=$new_v2rayn_tag
+    old_v2rayn_revision=$(sed -n 's/^ARG V2RAYN_REVISION=//p' deploy/v2rayn/Containerfile)
+    old_v2rayn_license=$(sed -n 's/^ARG V2RAYN_LICENSE_SHA256=//p' deploy/v2rayn/Containerfile)
+    old_v2rayn_sha64=$(awk -F'sha256="' '/amd64\)/ { arch = 1 } arch && /sha256="/ { split($2, a, "\""); print a[1]; exit }' deploy/v2rayn/Containerfile)
+    old_v2rayn_shaarm=$(awk -F'sha256="' '/arm64\)/ { arch = 1 } arch && /sha256="/ { split($2, a, "\""); print a[1]; exit }' deploy/v2rayn/Containerfile)
+    [[ $old_v2rayn_sha64 =~ ^[0-9a-f]{64}$ && $old_v2rayn_shaarm =~ ^[0-9a-f]{64}$ ]] ||
+        die "cannot read the old v2rayN checksum pins"
     sha64=$(asset_digest 2dust/v2rayN "$new_v2rayn_tag" v2rayN-linux-64-WebAPI.zip)
     shaarm=$(asset_digest 2dust/v2rayN "$new_v2rayn_tag" v2rayN-linux-arm64-WebAPI.zip)
     [[ $sha64 =~ ^[0-9a-f]{64}$ && $shaarm =~ ^[0-9a-f]{64}$ ]] || die "cannot read v2rayN asset digests"
@@ -189,9 +208,19 @@ if [ "$new_v2rayn_tag" != "$old_v2rayn" ]; then
         die "v2rayN bundle has no source revision"
 
     sed -i "s|^ARG V2RAYN_VERSION=.*|ARG V2RAYN_VERSION=$new_v2rayn|" deploy/v2rayn/Containerfile
+    sed -i "s|^ARG V2RAYN_REVISION=.*|ARG V2RAYN_REVISION=$revision|" deploy/v2rayn/Containerfile
+    curl -fsSL --retry 3 \
+        "https://raw.githubusercontent.com/2dust/v2rayN/$revision/LICENSE" \
+        -o "$tmp/v2rayn-LICENSE" || die "cannot download the v2rayN license"
+    grep -q 'GNU GENERAL PUBLIC LICENSE' "$tmp/v2rayn-LICENSE" ||
+        die "v2rayN license text is not GPL"
+    license_sha=$(sha256sum "$tmp/v2rayn-LICENSE" | awk '{ print $1 }')
+    [[ $license_sha =~ ^[0-9a-f]{64}$ ]] || die "cannot hash the v2rayN license"
+    sed -i "s|^ARG V2RAYN_LICENSE_SHA256=.*|ARG V2RAYN_LICENSE_SHA256=$license_sha|" \
+        deploy/v2rayn/Containerfile
     awk -v h64="$sha64" -v harm="$shaarm" '
-        /linux-x64\)/ { arch = "x64" }
-        /linux-arm64\)/ { arch = "arm64" }
+        /amd64\)/ { arch = "x64" }
+        /arm64\)/ { arch = "arm64" }
         /sha256="/ {
             if (arch == "x64") sub(/sha256="[0-9a-f]+"/, "sha256=\"" h64 "\"")
             else if (arch == "arm64") sub(/sha256="[0-9a-f]+"/, "sha256=\"" harm "\"")
@@ -199,15 +228,15 @@ if [ "$new_v2rayn_tag" != "$old_v2rayn" ]; then
         { print }
     ' deploy/v2rayn/Containerfile >"$tmp/Containerfile" &&
         mv "$tmp/Containerfile" deploy/v2rayn/Containerfile
-    sed -i -E "s|(org.opencontainers.image.revision=\")[0-9a-f]{40}(\")|\1$revision\2|" \
-        deploy/v2rayn/Containerfile
-    sed -i "s|localhost/televault-v2rayn:$old_v2rayn|localhost/televault-v2rayn:$new_v2rayn|g" \
-        deploy/v2rayn/compose.yaml deploy/quadlet/v2rayn.container
-    sed -i "s|V2RAYN_VERSION: $old_v2rayn|V2RAYN_VERSION: $new_v2rayn|" \
-        deploy/v2rayn/compose.yaml
     replace_version "$old_v2rayn" "$new_v2rayn" \
         README.md README.zh-CN.md THIRD_PARTY.md docs/proxy.md docs/acceptance.md \
-        deploy/v2rayn/Containerfile
+        deploy/v2rayn/Containerfile deploy/v2rayn/compose.yaml \
+        deploy/compose/compose.yaml deploy/compose/.env.example \
+        deploy/quadlet/v2rayn.container
+    if [ -n "$old_v2rayn_revision" ]; then replace_version "$old_v2rayn_revision" "$revision" THIRD_PARTY.md docs/proxy.md; fi
+    if [ -n "$old_v2rayn_license" ]; then replace_version "$old_v2rayn_license" "$license_sha" THIRD_PARTY.md; fi
+    if [ -n "$old_v2rayn_sha64" ]; then replace_version "$old_v2rayn_sha64" "$sha64" THIRD_PARTY.md docs/proxy.md; fi
+    if [ -n "$old_v2rayn_shaarm" ]; then replace_version "$old_v2rayn_shaarm" "$shaarm" THIRD_PARTY.md docs/proxy.md; fi
     printf 'upstream: v2rayN %s -> %s (run scripts/ci-webapi.sh before merging)\n' \
         "$old_v2rayn" "$new_v2rayn"
     changed=1

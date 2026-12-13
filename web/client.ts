@@ -82,6 +82,61 @@ export interface Task {
   error: string;
   files: { name: string; size: number; archived: boolean; cleaned: boolean }[];
 }
+export type StorageStrategy = "direct" | "mount_auto" | "mount_confirm";
+export interface StorageTarget {
+  Name: string;
+  Path: string;
+  Strategy: StorageStrategy;
+  Device: string;
+  FSType: string;
+  MinFree: number;
+}
+export interface StorageStatus {
+  Identity: string;
+  Ready: boolean;
+  Free: number;
+  Total: number;
+  Device: string;
+  FSType: string;
+}
+export interface StorageRequest {
+  ID: string;
+  Target: string;
+  Path: string;
+  Count: number;
+  Bytes: number;
+  Free: number;
+  State: string;
+}
+export interface StorageFile {
+  Target: string;
+  Name: string;
+  Size: number;
+  State: string;
+  Updated: number | string;
+}
+export interface StorageView {
+  Targets: StorageTarget[];
+  Status: Record<string, StorageStatus>;
+  Requests: StorageRequest[];
+  Files: StorageFile[];
+}
+export const strategyLabel = (s: string) =>
+  (
+    ({
+      direct: t("直接写入", "Direct", "直接寫入"),
+      mount_auto: t("挂载 · 自动归档", "Mount · auto", "掛載 · 自動歸檔"),
+      mount_confirm: t("挂载 · 确认归档", "Mount · confirm", "掛載 · 確認歸檔"),
+    }) as Record<string, string>
+  )[s] || s;
+export const requestLabel = (s: string) =>
+  (
+    ({
+      pending: t("待确认", "Pending", "待確認"),
+      declined: t("已拒绝", "Declined", "已拒絕"),
+      approved: t("已批准", "Approved", "已批准"),
+    }) as Record<string, string>
+  )[s] || s;
 export const labels = () =>
   ({
     logged_in: t("本地会话已登录", "Signed in locally", "本機工作階段已登入"),
@@ -124,9 +179,9 @@ export const labels = () =>
       "正在執行其他操作",
     ),
     storage: t(
-      "无法连接存储代理或策略不被允许",
-      "Storage agent unavailable or policy denied",
-      "無法連接儲存代理或策略遭拒",
+      "存储目标不可用或策略不被允许",
+      "Storage target unavailable or not allowed",
+      "儲存目標不可用或策略遭拒",
     ),
     proxy: t(
       "请检查 WebAPI、节点、路由和 SOCKS5",

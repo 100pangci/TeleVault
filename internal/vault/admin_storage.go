@@ -1,0 +1,99 @@
+package vault
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"televault/internal/storage"
+	"time"
+)
+
+// Mount probes can block independently of the network monitor. Discard a
+// report if an administrator changed storage while the probe was running.
+func (m *management) observeStorage() {
+	for m.ctx.Err() == nil {
+		m.mu.Lock()
+		s, revision := m.s, m.storageRevision
+		m.mu.Unlock()
+		report, e := s.storageView()
+		m.mu.Lock()
+		if e == nil && s == m.s && revision == m.storageRevision {
+			m.info["Storage"] = report
+		}
+		m.mu.Unlock()
+		wait(m.ctx, 5*time.Second)
+	}
+}
+
+type archiveFile struct {
+	Target, Name, State string
+	Size, Updated       int64
+}
+type storageReport struct {
+	Targets  []storage.Target
+	Status   map[string]storage.Status
+	Requests []confirmation
+	Files    []archiveFile
+}
+
+func (s *service) storageView() (storageReport, error) {
+	v := storageReport{Status: map[string]storage.Status{}, Requests: []confirmation{}, Files: []archiveFile{}}
+	ts, e := s.targets()
+	if e != nil {
+		return v, e
+	}
+	v.Targets = ts
+	for _, t := range ts {
+		st := s.probe(t)
+		v.Status[t.Name] = st
+		if t.Strategy != "mount_confirm" {
+			continue
+		}
+		c, e := s.request(t.Name)
+		if errors.Is(e, sql.ErrNoRows) {
+			continue
+		}
+		if e != nil {
+			return v, e
+		}
+		b, e := s.pending(t.Name)
+		if e != nil {
+			return v, e
+		}
+		if st.Identity != c.identity || (c.State != "declined" && c.manifest != b.hash()) {
+			continue
+		}
+		c.Path, c.Count, c.Bytes, c.Free = t.Path, len(b), b.size(), st.Free
+		v.Requests = append(v.Requests, c)
+	}
+	rows, e := s.q.Query(`SELECT backend,name,size,CASE WHEN receipt IS NOT NULL THEN 'COMPLETED' ELSE state END,updated FROM files JOIN jobs ON job=jobs.id WHERE state IN ('STAGED','WAITING_FOR_VOLUME','ARCHIVING','COMPLETED') ORDER BY receipt IS NOT NULL,updated DESC,job,name LIMIT 500`)
+	if e != nil {
+		return v, e
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var f archiveFile
+		if e = rows.Scan(&f.Target, &f.Name, &f.Size, &f.State, &f.Updated); e != nil {
+			return v, e
+		}
+		v.Files = append(v.Files, f)
+	}
+	return v, rows.Err()
+}
+func (s *service) storageAction(ctx context.Context, op string, in input) (storageReport, error) {
+	if s.q.DB == nil {
+		return storageReport{}, errStorage
+	}
+	var err error
+	switch op {
+	case "storage":
+	case "storage_save":
+		err = s.saveTargets(in.Targets)
+	default:
+		err = s.decide(ctx, op, in.ID)
+	}
+	if err != nil {
+		return storageReport{}, err
+	}
+	return s.storageView()
+}

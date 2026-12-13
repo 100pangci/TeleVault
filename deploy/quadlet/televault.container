@@ -4,15 +4,11 @@ Wants=network-online.target
 After=network-online.target
 
 [Container]
-# Default to the locally built image. For registry auto-update, replace this
-# with ghcr.io/OWNER/televault:latest, remove Pull=never and enable
-# AutoUpdate=registry (or uncomment the alternative below).
-Image=localhost/televault:dev
-Pull=never
-# Registry alternative with podman auto-update:
-#Image=ghcr.io/OWNER/televault:latest
-#Pull=missing
-#AutoUpdate=registry
+# Pull the published image by default; deployment never builds on the host.
+# For a local development image, use localhost/televault:dev and Pull=never.
+Image=ghcr.io/100pangci/televault:latest
+Pull=missing
+AutoUpdate=registry
 ContainerName=televault
 Network=vault.network
 UserNS=keep-id
@@ -21,12 +17,24 @@ Group=%G
 NoNewPrivileges=true
 DropCapability=all
 ReadOnly=true
+# Rootless Podman publishes this loopback port with the default rootlessport
+# forwarder even though the only network is internal. If containers.conf sets
+# rootless_port_forwarder="pasta", change it back to "rootlessport".
 PublishPort=127.0.0.1:8080:8080
 Volume=%h/.local/share/televault/data:/data:Z
 Volume=%h/.local/share/televault/staging:/staging:z
-Volume=%h/.local/share/televault/tdl:/opt/tdl:ro,z
+# Default direct archive target. Archived files are written below /archive;
+# the storage API only accepts targets at /archive or its subdirectories.
+# rslave propagates host mounts created below the archive tree into the
+# container, and :z keeps the SELinux label usable by the rootless service.
+Volume=%h/.local/share/televault/archive:/archive:z,rslave
 Environment=TV_LISTEN=:8080
 Environment=TV_DATA=/data
+
+# Optional mount targets. Add one line per host volume below /archive and
+# register the same container path in the web interface as mount_auto or
+# mount_confirm. The device and filesystem type are probed by the application.
+#Volume=%h/.local/share/televault/media:/archive/media:z
 
 # Optional: accept an additional Host header, for example behind a reverse
 # proxy. The default only accepts localhost, 127.0.0.1 and [::1]. Include the
@@ -44,10 +52,6 @@ Environment=TV_DATA=/data
 # zero-config installation.
 #Volume=%h/.config/televault/config.toml:/etc/televault/config.toml:ro,z
 #Volume=%h/.config/televault/secrets:/run/secrets:ro,z
-
-# Optional: the host storage agent and its restricted socket. Start
-# televault-storage.service first when this mount is enabled.
-#Volume=%t/televault:/run/televault:ro,z
 
 [Service]
 Restart=always

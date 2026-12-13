@@ -1,0 +1,67 @@
+# Existing-proxy deployment: TeleVault only, attached to a proxy that is
+# already running. No TeleVault image is built on the host.
+#
+# Docker:
+#   docker network create --internal \
+#     --opt com.docker.network.bridge.gateway_mode_ipv4=nat \
+#     televault-internal                                  # if it does not exist
+#   docker network connect --alias v2rayn televault-internal <proxy-container>
+#   docker compose -f deploy/compose/compose.existing-proxy.yaml up -d
+#
+# The gateway_mode option gives the internal bridge a host-side address so the
+# loopback-published UI port works; it does not add an outbound route. Omit it
+# on Docker versions that reject unknown bridge options.
+#
+# The proxy must listen on port 10808 (SOCKS5) and expose its WebAPI on 5080
+# inside the network, or you must change the endpoints in the first-run web
+# interface. The proxy keeps its own egress; TeleVault is not attached to it.
+#
+# For host directories and rootless Podman with SELinux and rslave mount
+# propagation, add compose.host.yaml:
+#
+#   docker compose -f deploy/compose/compose.existing-proxy.yaml \
+#                  -f deploy/compose/compose.host.yaml up -d
+#
+# compose.host.yaml also applies to rootless Podman Compose, where
+# TELEVAULT_USERNS_MODE=keep-id:uid=10001,gid=10001 is required.
+name: televault
+
+services:
+  televault:
+    image: ${TELEVAULT_IMAGE:-ghcr.io/100pangci/televault:latest}
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    # Docker: host. Rootless Podman Compose: keep-id:uid=10001,gid=10001.
+    userns_mode: "${TELEVAULT_USERNS_MODE:-host}"
+    environment:
+      TV_LISTEN: ":8080"
+      TV_DATA: /data
+    ports:
+      # Internal-only network; see the gateway_mode note above. There is no
+      # generic external route for TeleVault.
+      - "127.0.0.1:${TELEVAULT_HTTP_PORT:-8080}:8080"
+    volumes:
+      - televault-data:/data
+      - televault-staging:/staging
+      - televault-archive:/archive
+    networks:
+      - televault-internal
+
+networks:
+  # Created by the operator (or by the independent deployment). The fixed name
+  # matches the Quadlet network and the documented proxy endpoint v2rayn:10808.
+  # Its gateway mode is part of the operator-created network, not this file.
+  televault-internal:
+    external: true
+    name: televault-internal
+
+volumes:
+  televault-data:
+    name: televault-data
+  televault-staging:
+    name: televault-staging
+  televault-archive:
+    name: televault-archive

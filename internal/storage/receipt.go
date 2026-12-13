@@ -7,16 +7,18 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strings"
 	"time"
 )
 
 const receiptVersion = 1
 
-// receiptFile is unique per staged file. A Task identifies one staging
-// directory and may contain multiple album entries, so Task alone is not a
-// receipt key.
-func receiptFile(task, backend, name string) string {
-	sum := sha256.Sum256([]byte(task + "\x00" + backend + "\x00" + name))
+// receiptFile is unique per staged file and target path. A Task identifies one
+// staging directory and may contain multiple album entries, so Task alone is
+// not a receipt key; the target path is included so a re-pointed destination
+// can never replay a receipt for another directory.
+func receiptFile(task, backend, name, targetPath string) string {
+	sum := sha256.Sum256([]byte(task + "\x00" + backend + "\x00" + name + "\x00" + targetPath))
 	return task + "-" + hex.EncodeToString(sum[:]) + ".json"
 }
 
@@ -81,18 +83,18 @@ func validateReceipt(value receipt) error {
 		!sha256Pattern.MatchString(value.SHA256) ||
 		value.Size < 0 ||
 		value.Destination == "" ||
-		!bytes.HasPrefix([]byte(value.Destination), []byte("/")) {
+		!strings.HasPrefix(value.Destination, "/") {
 		return errors.New("invalid receipt fields")
 	}
 	if _, err := time.Parse(time.RFC3339Nano, value.Committed); err != nil {
 		return errors.New("invalid receipt timestamp")
 	}
 	if value.Volume != nil {
-		if value.Volume.Number < 0 || value.Volume.Path == "" || !bytes.HasPrefix([]byte(value.Volume.Path), []byte("/")) {
+		if value.Volume.Number < 0 || value.Volume.Path == "" || !strings.HasPrefix(value.Volume.Path, "/") {
 			return errors.New("invalid receipt volume")
 		}
 	}
-	if value.Mount.Point == "" || !bytes.HasPrefix([]byte(value.Mount.Point), []byte("/")) {
+	if value.Mount.Point == "" || !strings.HasPrefix(value.Mount.Point, "/") {
 		return errors.New("invalid receipt mount")
 	}
 	return nil
