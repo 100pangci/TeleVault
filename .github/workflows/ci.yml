@@ -44,22 +44,24 @@ jobs:
         run: docker run --rm --network none -v "$RUNNER_TEMP/test.toml:/etc/televault/config.toml:ro" televault:check check
       - name: Check zero-config startup and web serving
         run: |
-          docker network create --internal televault-ci >/dev/null
-          docker run -d --name televault-zero --network televault-ci -p 127.0.0.1:18080:8080 televault:check
-          trap 'docker rm -f televault-zero >/dev/null 2>&1 || true; docker network rm televault-ci >/dev/null 2>&1 || true' EXIT
-          ready=false
-          for _ in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:18080/api/session >"$RUNNER_TEMP/session.json"; then
-              ready=true
-              break
-            fi
-            sleep 1
-          done
-          $ready
-          grep -q '"Create":true' "$RUNNER_TEMP/session.json"
-          docker rm -f televault-zero
-          docker network rm televault-ci
-          trap - EXIT
+          # Internal Docker bridges need not publish ports. Probe loopback in
+          # the container's network namespace using the runner's curl binary.
+          docker run -d --name televault-zero --network none televault:check
+          cleanup() {
+            if [ "$?" -ne 0 ]; then docker logs televault-zero; fi
+            docker rm -fv televault-zero >/dev/null
+          }
+          trap cleanup EXIT
+          pid=$(docker inspect -f '{{.State.Pid}}' televault-zero)
+          test "$pid" -gt 0
+          probe() {
+            sudo nsenter --target "$pid" --net curl --noproxy '*' -fsS \
+              --retry 10 --retry-connrefused --retry-delay 1 --max-time 5 "http://127.0.0.1:8080$1"
+          }
+          probe /api/session >"$RUNNER_TEMP/session.json"
+          jq -e '.Create == true and .CSRF == ""' "$RUNNER_TEMP/session.json"
+          probe / >"$RUNNER_TEMP/televault.html"
+          grep -q 'id="app"' "$RUNNER_TEMP/televault.html"
       - uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: televault:check
