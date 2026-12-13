@@ -90,7 +90,11 @@ export TELEVAULT_DATA_HOST="$base/data"
 export TELEVAULT_STAGING_HOST="$base/staging"
 export TELEVAULT_ARCHIVE_HOST="$base/archive"
 export TELEVAULT_USERNS_MODE=host
-export TELEVAULT_HTTP_PORT="$port"
+# Keep the Host and Origin used by a loopback SSH tunnel. Connect directly
+# to the isolated bridge IP from the Linux host, without granting egress.
+export TELEVAULT_UI_HOST=
+bridge_ip=
+curl() { command curl --noproxy '*' --connect-to "127.0.0.1:$port:$bridge_ip:8080" "$@"; }
 export TELEVAULT_IMAGE="$image"
 
 wait_ready() {
@@ -101,7 +105,7 @@ wait_ready() {
         fi
         sleep 1
     done
-    docker compose -p "$project" -f "$compose_independent" -f "$compose_host" logs --no-color >&2 || true
+    docker compose -p "$project" -f "$active_compose" -f "$compose_host" logs --no-color >&2 || true
     fail "web interface did not become ready on $origin"
 }
 
@@ -126,6 +130,11 @@ api_setup() {
 check_common() {
     local file=$1
     local origin="http://127.0.0.1:$port"
+    local id
+    id=$(docker compose -p "$project" -f "$file" -f "$compose_host" ps -q televault)
+    [[ -n $id ]] || fail "TeleVault container was not created"
+    bridge_ip=$(docker inspect -f '{{(index .NetworkSettings.Networks "televault-internal").IPAddress}}' "$id")
+    [[ -n $bridge_ip ]] || fail "missing internal bridge IP"
     wait_ready "$origin"
     curl -fsS "$origin/" -o "$base/index.html"
     grep -q 'id="app"' "$base/index.html" || fail "embedded web interface is missing"
@@ -133,10 +142,7 @@ check_common() {
     test -s "$TELEVAULT_DATA_HOST/tasks.db" || fail "Compose deployment did not persist /data/tasks.db"
     test -s "$TELEVAULT_DATA_HOST/admin.json" || fail "Compose deployment did not persist /data/admin.json"
 
-    local id
-    id=$(docker compose -p "$project" -f "$file" -f "$compose_host" ps -q televault)
-    [[ -n $id ]] || fail "TeleVault container was not created"
-    # The only network is the fixed internal network; no generic egress route.
+    # No generic egress route.
     [[ $(docker inspect -f '{{len .NetworkSettings.Networks}}' "$id") -eq 1 ]] ||
         fail "TeleVault must join exactly one network"
     docker inspect -f '{{json .NetworkSettings.Networks}}' "$id" |
@@ -150,7 +156,7 @@ check_common() {
 if [[ $mode != independent ]]; then
     echo "compose smoke: existing proxy deployment"
     active_compose=$compose_existing
-    docker network create --internal --opt com.docker.network.bridge.gateway_mode_ipv4=nat televault-internal >/dev/null
+    docker network create --internal televault-internal >/dev/null
     network_created=1
     running=1
     docker compose -p "$project" -f "$compose_existing" -f "$compose_host" up -d --no-build

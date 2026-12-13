@@ -67,6 +67,24 @@ Pass `--archive /srv/vault` to select a different dedicated parent. The archive 
 
 可加 `--archive /srv/vault` 指定归档父目录。挂载传播与 SELinux 说明见[存储文档](storage.md)。如需退出登录后继续运行，可为部署账号启用 linger。不要禁用 SELinux 或给应用容器增加挂载权限。
 
+## Docker UI access / Docker 网页入口
+
+Docker may ignore published ports on internal-only networks. Keep the application isolated. On the Linux Docker host, obtain its bridge IP (repeat after recreation):
+
+Docker 的纯内部网络可能不发布端口。不要为此给应用添加外网出口。先在 Linux 宿主机查询容器地址，重建容器后重新查询：
+
+```sh
+docker inspect -f '{{(index .NetworkSettings.Networks "televault-internal").IPAddress}}' "$(docker ps -q --filter label=com.docker.compose.project=televault --filter label=com.docker.compose.service=televault)"
+```
+
+From your workstation, replace `BRIDGE_IP` and `SERVER` and keep this tunnel open. / 在浏览器所在机器替换容器地址和 SSH 主机名，保持隧道运行：
+
+```sh
+ssh -N -L 127.0.0.1:8080:BRIDGE_IP:8080 SERVER
+```
+
+For direct access from the Linux host, set `TELEVAULT_UI_HOST` to `BRIDGE_IP:8080` and recreate the service, checking its IP again. Quadlet publishes loopback directly. / Linux 宿主机本地浏览器也可配置允许的 Host 直接访问桥接地址。Quadlet 使用回环端口。
+
 ## Browser setup / 网页初始化
 
 1. Visit <http://127.0.0.1:8080> directly or use a private SSH tunnel. Create the administrator before allowing any other client access. / 仅通过本机回环或私有隧道访问，第一时间创建管理员。

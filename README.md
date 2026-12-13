@@ -11,7 +11,7 @@ Use Docker Compose or rootless Podman 5+ on Linux (`amd64` or `arm64`). Follow t
 - **Standalone:** run TeleVault and the independent v2rayN WebAPI 8.0.5 container. Only the proxy has an egress network.
 - **Existing proxy:** run TeleVault alone and attach the existing proxy to its internal network. Enter the WebAPI and SOCKS5 endpoints in the browser. Do not add host networking or an Internet route to TeleVault.
 
-Map private data, staging and the archive parent to `/data`, `/staging` and `/archive`. Open <http://127.0.0.1:8080> and immediately create the administrator password (12–256 characters). Set up the proxy and management key, sign into Telegram, configure the Bot token, owner and allowlist, choose staging limits and archive targets, run the checks and start the service.
+Map private data, staging and the archive parent to `/data`, `/staging` and `/archive`. For Docker, set up the [bridge tunnel](docs/deployment.md#docker-ui-access--docker-网页入口) first. Open <http://127.0.0.1:8080> and immediately create the administrator password (12–256 characters). Set up the proxy and management key, sign into Telegram, configure the Bot token, owner and allowlist, choose staging limits and archive targets, run the checks and start the service.
 
 ## Storage and upgrades
 

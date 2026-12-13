@@ -35,11 +35,8 @@ services:
     environment:
       TV_LISTEN: ":8080"
       TV_DATA: /data
-    ports:
-      # Internal networks have no generic outbound route. The explicit NAT
-      # gateway mode below only gives the bridge a host-side address so this
-      # loopback-published port works; it does not add an Internet route.
-      - "127.0.0.1:${TELEVAULT_HTTP_PORT:-8080}:8080"
+      # Docker does not reliably publish ports on internal-only bridges.
+      TV_HOST: "${TELEVAULT_UI_HOST:-}"
     volumes:
       - televault-data:/data
       - televault-staging:/staging
@@ -81,18 +78,10 @@ services:
 
 networks:
   # Fixed names match the Quadlet units and the existing-proxy deployment.
-  # Only TeleVault and the proxy join the internal network. internal:true keeps
-  # the default route out of this network; the NAT gateway mode is the Docker
-  # mechanism for publishing a host-loopback port without giving the container
-  # a generic external route. TeleVault itself is never attached to egress.
+  # The host can reach the bridge IP, but TeleVault has no default route.
   televault-internal:
     name: televault-internal
     internal: true
-    # Docker versions before gateway modes do not know this option; remove the
-    # driver_opts block there if network creation fails. TeleVault still has no
-    # external route either way.
-    driver_opts:
-      com.docker.network.bridge.gateway_mode_ipv4: nat
   # v2rayN needs outbound access to Telegram; TeleVault is not attached here.
   televault-egress:
     name: televault-egress

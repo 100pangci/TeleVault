@@ -11,7 +11,7 @@ TeleVault 是运行在 Linux 上的 Telegram 媒体归档服务。一个非 root
 - **独立部署**：启动 TeleVault 和独立的 v2rayN WebAPI 8.0.5 容器。只有代理容器有外网出口。
 - **已有代理**：只启动 TeleVault，把已有代理接入同一个内部网络。通过网页设置 WebAPI 和 SOCKS5，不要给 TeleVault 添加外网或 host 网络。
 
-把私有数据、暂存、归档父目录分别映射到 `/data`、`/staging`、`/archive`。打开 <http://127.0.0.1:8080>，立即创建管理员密码（12–256 个字符），配置代理与管理密钥，登录 Telegram，填写 Bot 令牌、所有者和白名单，设置暂存限制和归档目标，运行自检后启动。
+把私有数据、暂存、归档父目录分别映射到 `/data`、`/staging`、`/archive`。Docker 用户先按[教程](docs/deployment.md#docker-ui-access--docker-网页入口)建立桥接隧道。打开 <http://127.0.0.1:8080>，立即创建管理员密码（12–256 个字符），配置代理与管理密钥，登录 Telegram，填写 Bot 令牌、所有者和白名单，设置暂存限制和归档目标，运行自检后启动。
 
 ## 存储与升级
 
