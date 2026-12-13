@@ -51,8 +51,17 @@ latest_tag() { # repo asset
     local repo=$1 asset=$2 json
     json=$(curl -fsSL --retry 3 "${headers[@]}" "$api/$repo/releases?per_page=30") ||
         die "cannot list releases for $repo"
-    jq -er --arg asset "$asset" \
-        '[.[] | select(.draft == false and .prerelease == false and any(.assets[]; .name == $asset))][0].tag_name' \
+    # WebAPI debuted in prereleases. Keep the tested pin eligible, but
+    # never upgrade to another prerelease or downgrade to an older stable.
+    jq -er --arg asset "$asset" --arg pin "${3:-}" '
+        def version: split(".") | map(tonumber);
+        [.[] | select(.draft == false and any(.assets[]; .name == $asset))
+             | select(.prerelease == false or .tag_name == $pin)
+             | .tag_name]
+        | if $pin == "" then .[0]
+          else map(select(test("^[0-9]+[.][0-9]+[.][0-9]+$"))
+                   | select(version >= ($pin | version))) | max_by(version)
+          end' \
         <<<"$json" || die "no release of $repo contains $asset"
 }
 
@@ -75,7 +84,7 @@ replace_version() { # old new file...
 }
 
 new_tdl_tag=$(latest_tag iyear/tdl tdl_Linux_64bit.tar.gz)
-new_v2rayn_tag=$(latest_tag 2dust/v2rayN v2rayN-linux-64-WebAPI.zip)
+new_v2rayn_tag=$(latest_tag 2dust/v2rayN v2rayN-linux-64-WebAPI.zip "$old_v2rayn")
 
 [[ $new_tdl_tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "unexpected tdl tag"
 [[ $new_v2rayn_tag =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "unexpected WebAPI tag"
