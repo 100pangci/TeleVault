@@ -78,9 +78,21 @@ jobs:
       - uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: televault:check
-          severity: HIGH,CRITICAL
-          exit-code: '1'
-          ignore-unfixed: true
+          format: json
+          output: ${{ runner.temp }}/trivy.json
+          ignore-unfixed: false
+      - name: Enforce HIGH and CRITICAL policy against the scanned executable
+        run: |
+          id=$(docker create televault:check)
+          trap 'docker rm -v "$id"' EXIT
+          docker cp "$id:/opt/tdl/tdl" "$RUNNER_TEMP/scanned-tdl"
+          python3 scripts/check-trivy.py "$RUNNER_TEMP/trivy.json" "$RUNNER_TEMP/scanned-tdl"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: trivy-report
+          path: ${{ runner.temp }}/trivy.json
+          if-no-files-found: error
       - name: Build release artifacts and license bundle
         run: |
           mkdir dist
