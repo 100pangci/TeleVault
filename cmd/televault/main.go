@@ -27,9 +27,15 @@ func main() {
 	if flag.Arg(0) == "version" {
 		fmt.Println("TeleVault", version)
 	}
-	c, e := vault.Load(*path)
-	if e == nil {
-		e = c.Run(ctx, flag.Args())
+	var e error
+	if flag.Arg(0) == "serve" || flag.NArg() == 0 {
+		e = vault.Serve(ctx, *path)
+	} else {
+		var c vault.Config
+		c, e = vault.Load(*path)
+		if e == nil {
+			e = c.Run(ctx, flag.Args())
+		}
 	}
 	if e != nil {
 		slog.Error("command failed", "error", e.Error())

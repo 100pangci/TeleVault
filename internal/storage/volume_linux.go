@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -35,6 +36,26 @@ type targetEvidence struct {
 	volume      *volumeEvidence
 }
 
+type volumeCandidate struct {
+	number  int
+	name    string
+	path    string
+	device  uint64
+	inode   uint64
+	size    int64
+	regular bool
+	problem string
+}
+
+type mountReport struct {
+	Entry             mountEntry
+	Mounted           bool
+	Verified          bool
+	ReadWrite         bool
+	MountedVolumePath string
+	Problem           string
+}
+
 func sameVolume(left, right *volumeEvidence) bool {
 	if left == nil || right == nil {
 		return left == right
@@ -46,10 +67,10 @@ func sameVolume(left, right *volumeEvidence) bool {
 		left.size == right.size
 }
 
-// latestVolume rescans the controlled directory on every call. Duplicate or
-// malformed matching names are fatal; silently picking one could archive to
-// the wrong source.
-func latestVolume(directory string, expression *regexp.Regexp, group int) (*volumeEvidence, error) {
+// scanVolumes lists every entry whose whole name matches the configured
+// expression. Unlike latestVolume it records per-entry problems instead of
+// failing, so status output can show exactly what the policy recognizes.
+func scanVolumes(directory string, expression *regexp.Regexp, group int) ([]volumeCandidate, error) {
 	fd, err := openDirectory(directory, false, dirTrusted)
 	if err != nil {
 		return nil, fmt.Errorf("open volume directory: %w", err)
@@ -65,56 +86,108 @@ func latestVolume(directory string, expression *regexp.Regexp, group int) (*volu
 		return nil, fmt.Errorf("scan volume directory: %w", readErr)
 	}
 
-	candidates := make(map[int]*volumeEvidence)
+	candidates := make([]volumeCandidate, 0, len(entries))
 	for _, entry := range entries {
-		number, matched, err := volumeNumber(entry.Name(), expression, group)
-		if err != nil {
+		name := entry.Name()
+		number, matched, matchErr := volumeNumber(name, expression, group)
+		if matchErr != nil && !matched {
 			handle.Close()
-			return nil, fmt.Errorf("volume %q: %w", entry.Name(), err)
+			return nil, fmt.Errorf("volume %q: %w", name, matchErr)
 		}
 		if !matched {
 			continue
 		}
-		if _, duplicate := candidates[number]; duplicate {
-			handle.Close()
-			return nil, fmt.Errorf("ambiguous volume number %d", number)
+		candidate := volumeCandidate{
+			number: number,
+			name:   name,
+			path:   filepath.Join(directory, name),
 		}
-		fileFD, err := unix.Openat(int(handle.Fd()), entry.Name(),
+		if matchErr != nil {
+			candidate.number = -1
+			candidate.problem = matchErr.Error()
+			candidates = append(candidates, candidate)
+			continue
+		}
+		fileFD, openErr := unix.Openat(int(handle.Fd()), name,
 			unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
-		if err != nil {
-			handle.Close()
-			return nil, fmt.Errorf("open volume %q: %w", entry.Name(), err)
+		if openErr != nil {
+			candidate.problem = openErr.Error()
+			candidates = append(candidates, candidate)
+			continue
 		}
 		var info unix.Stat_t
 		statErr := unix.Fstat(fileFD, &info)
 		unix.Close(fileFD)
 		if statErr != nil {
-			handle.Close()
-			return nil, fmt.Errorf("stat volume %q: %w", entry.Name(), statErr)
+			candidate.problem = statErr.Error()
+			candidates = append(candidates, candidate)
+			continue
 		}
+		candidate.device = info.Dev
+		candidate.inode = info.Ino
+		candidate.size = info.Size
 		if info.Mode&unix.S_IFMT != unix.S_IFREG {
-			handle.Close()
-			return nil, fmt.Errorf("volume %q is not a regular file", entry.Name())
+			candidate.problem = "not a regular file"
+			candidates = append(candidates, candidate)
+			continue
 		}
-		candidates[number] = &volumeEvidence{
-			number: number,
-			path:   canonicalPath(filepath.Join(directory, entry.Name())),
-			device: info.Dev,
-			inode:  info.Ino,
-			size:   info.Size,
-		}
+		candidate.regular = true
+		candidate.path = canonicalPath(candidate.path)
+		candidates = append(candidates, candidate)
 	}
 	handle.Close()
+	sort.Slice(candidates, func(i, j int) bool {
+		left, right := candidates[i], candidates[j]
+		if left.number < 0 && right.number >= 0 {
+			return false
+		}
+		if right.number < 0 && left.number >= 0 {
+			return true
+		}
+		if left.number != right.number {
+			return left.number < right.number
+		}
+		return left.name < right.name
+	})
+	return candidates, nil
+}
+
+// latestVolume rescans the controlled directory on every call. Duplicate or
+// malformed matching names are fatal; silently picking one could archive to
+// the wrong source.
+func latestVolume(directory string, expression *regexp.Regexp, group int) (*volumeEvidence, error) {
+	candidates, err := scanVolumes(directory, expression, group)
+	if err != nil {
+		return nil, err
+	}
 	if len(candidates) == 0 {
 		return nil, errors.New("no matching volumes")
 	}
-	var selected *volumeEvidence
-	for number, candidate := range candidates {
-		if selected == nil || number > selected.number {
+	seen := make(map[int]string, len(candidates))
+	var selected *volumeCandidate
+	for index := range candidates {
+		candidate := &candidates[index]
+		if candidate.problem != "" {
+			return nil, fmt.Errorf("volume %q: %s", candidate.name, candidate.problem)
+		}
+		if candidate.number < 0 {
+			return nil, fmt.Errorf("volume %q: invalid volume number", candidate.name)
+		}
+		if previous, duplicate := seen[candidate.number]; duplicate {
+			return nil, fmt.Errorf("ambiguous volume number %d (%q and %q)", candidate.number, previous, candidate.name)
+		}
+		seen[candidate.number] = candidate.name
+		if selected == nil || candidate.number > selected.number {
 			selected = candidate
 		}
 	}
-	return selected, nil
+	return &volumeEvidence{
+		number: selected.number,
+		path:   selected.path,
+		device: selected.device,
+		inode:  selected.inode,
+		size:   selected.size,
+	}, nil
 }
 
 func readMountInfo() ([]mountEntry, error) {
@@ -128,8 +201,82 @@ func readMountInfo() ([]mountEntry, error) {
 	return parseMountInfo(data)
 }
 
+// inspectMountState reports identity and writability without modifying the
+// mount. VeraCrypt correlation still requires the CLI list to name the same
+// volume, device and mount point on one line.
+func inspectMountState(
+	ctx context.Context,
+	backend *Backend,
+	mountFD int,
+	mountInfo unix.Stat_t,
+	volume *volumeEvidence,
+	veracryptBin string,
+) mountReport {
+	report := mountReport{}
+	var filesystem unix.Statfs_t
+	if err := unix.Fstatfs(mountFD, &filesystem); err != nil {
+		report.Problem = fmt.Sprintf("inspect mount point: %v", err)
+		return report
+	}
+	report.ReadWrite = filesystem.Flags&unix.ST_RDONLY == 0
+	if backend.Kind == KindLocal {
+		report.Verified = true
+		return report
+	}
+
+	entries, err := readMountInfo()
+	if err != nil {
+		report.Problem = err.Error()
+		return report
+	}
+	entry, err := findMount(entries, backend.MountPoint)
+	if err != nil {
+		report.Problem = err.Error()
+		return report
+	}
+	report.Entry = entry
+	report.Mounted = true
+	report.ReadWrite = report.ReadWrite && entry.ReadWrite
+
+	var statx unix.Statx_t
+	if err := unix.Statx(mountFD, "", unix.AT_EMPTY_PATH, unix.STATX_MNT_ID, &statx); err != nil ||
+		statx.Mask&unix.STATX_MNT_ID == 0 || statx.Mnt_id != entry.ID {
+		report.Problem = "open handle no longer matches mount ID"
+		return report
+	}
+	if unix.Major(uint64(mountInfo.Dev)) != entry.Major || unix.Minor(uint64(mountInfo.Dev)) != entry.Minor {
+		report.Problem = "mount point identity does not match the mount table"
+		return report
+	}
+	if backend.Kind == KindVeraCrypt {
+		mounts, err := queryVeraCryptList(ctx, veracryptBin)
+		if err != nil {
+			report.Problem = err.Error()
+			return report
+		}
+		matched := false
+		for _, mounted := range mounts {
+			if samePath(mounted.MountPoint, entry.MountPoint) && sameDevice(mounted.Device, entry.Source) {
+				if report.MountedVolumePath == "" {
+					report.MountedVolumePath = mounted.Volume
+				}
+				if volume != nil && samePath(mounted.Volume, volume.path) {
+					matched = true
+				}
+			}
+		}
+		if !matched {
+			report.Problem = "VeraCrypt list does not match the selected volume, device and mount point"
+			return report
+		}
+	}
+	report.Verified = true
+	return report
+}
+
 func (a *Agent) observeTarget(
 	ctx context.Context,
+	config *Config,
 	backend *Backend,
 	required uint64,
 	create bool,
@@ -160,7 +307,7 @@ func (a *Agent) observeTarget(
 		return nil, errors.New("mount point is not a directory")
 	}
 
-	entry, err := a.mountEvidence(ctx, backend, mountFD, mountInfo, volume)
+	entry, err := a.mountEvidence(ctx, config, backend, mountFD, mountInfo, volume)
 	if err != nil {
 		return nil, err
 	}
@@ -216,54 +363,32 @@ func (a *Agent) observeTarget(
 }
 
 // mountEvidence re-reads the mount table and verifies the configured mount
-// point. Local backends do not require a mount.
+// point. Local backends do not require a mount. Archiving additionally
+// requires a writable mount.
 func (a *Agent) mountEvidence(
 	ctx context.Context,
+	config *Config,
 	backend *Backend,
 	mountFD int,
 	mountInfo unix.Stat_t,
 	volume *volumeEvidence,
 ) (mountEntry, error) {
-	entry := mountEntry{MountPoint: backend.MountPoint}
-	if backend.Kind == KindLocal {
-		return entry, nil
+	report := inspectMountState(ctx, backend, mountFD, mountInfo, volume, config.VeraCryptBin)
+	if !report.Verified {
+		if report.Problem == "" {
+			report.Problem = "mount verification failed"
+		}
+		return mountEntry{}, errors.New(report.Problem)
 	}
-	entries, err := readMountInfo()
-	if err != nil {
-		return mountEntry{}, err
-	}
-	entry, err = findMount(entries, backend.MountPoint)
-	if err != nil {
-		return mountEntry{}, err
-	}
-	var statx unix.Statx_t
-	if err := unix.Statx(mountFD, "", unix.AT_EMPTY_PATH, unix.STATX_MNT_ID, &statx); err != nil || statx.Mask&unix.STATX_MNT_ID == 0 || statx.Mnt_id != entry.ID {
-		return mountEntry{}, errors.New("open handle no longer matches mount ID")
-	}
-	if !entry.ReadWrite {
+	if !report.ReadWrite {
 		return mountEntry{}, errors.New("mount point is read-only")
 	}
-	if unix.Major(uint64(mountInfo.Dev)) != entry.Major || unix.Minor(uint64(mountInfo.Dev)) != entry.Minor {
-		return mountEntry{}, errors.New("mount point identity does not match the mount table")
-	}
-	var filesystem unix.Statfs_t
-	if err := unix.Fstatfs(mountFD, &filesystem); err != nil {
-		return mountEntry{}, fmt.Errorf("inspect mount point: %w", err)
-	}
-	if filesystem.Flags&unix.ST_RDONLY != 0 {
-		return mountEntry{}, errors.New("mount point filesystem is read-only")
-	}
-	if backend.Kind == KindVeraCrypt {
-		if err := verifyVolumeMounted(ctx, entry, volume, a.config.VeraCryptBin); err != nil {
-			return mountEntry{}, err
-		}
-	}
-	return entry, nil
+	return report.Entry, nil
 }
 
 // backendStatus renders a read-only status line for the application. It never
 // creates directories, probes writability or archives anything.
-func (a *Agent) backendStatus(ctx context.Context, backend *Backend) string {
+func (a *Agent) backendStatus(ctx context.Context, config *Config, backend *Backend) string {
 	prefix := fmt.Sprintf("backend %s: kind=%s", backend.ID, backend.Kind)
 	if backend.Kind == KindLocal {
 		mountFD, err := openDirectory(backend.MountPoint, false, dirAny)
@@ -302,7 +427,7 @@ func (a *Agent) backendStatus(ctx context.Context, backend *Backend) string {
 	if err := unix.Fstat(mountFD, &mountInfo); err != nil {
 		return volumeStatus(prefix, volume, false)
 	}
-	if _, err := a.mountEvidence(ctx, backend, mountFD, mountInfo, volume); err != nil {
+	if _, err := a.mountEvidence(ctx, config, backend, mountFD, mountInfo, volume); err != nil {
 		return volumeStatus(prefix, volume, false)
 	}
 	return volumeStatus(prefix, volume, true)

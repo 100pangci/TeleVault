@@ -15,8 +15,22 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build the web bundle
+        working-directory: web
+        run: npm ci --no-audit --no-fund && npm run build
+      - name: Install the Playwright browser
+        working-directory: web
+        run: npx playwright install --with-deps chromium
+      - name: Run the web tests
+        working-directory: web
+        run: npm test
       - run: go mod verify && go vet ./...
-      - run: test -z "$(gofmt -l cmd internal)"
+      - run: test -z "$(gofmt -l cmd internal web)"
       - run: bash scripts/fetch-tdl.sh "$RUNNER_TEMP/tdl"
       - run: TDL_TEST_BINARY="$RUNNER_TEMP/tdl/tdl" go test -race -count=1 -timeout 8m ./...
       - run: |
@@ -26,7 +40,28 @@ jobs:
       - run: bash scripts/upstream.sh
       - run: bash scripts/ci-webapi.sh
       - run: docker build -f Containerfile -t televault:check .
-      - run: docker run --rm --network none -v "$RUNNER_TEMP/test.toml:/etc/televault/config.toml:ro" televault:check check
+      - name: Check the config-file CLI
+        run: docker run --rm --network none -v "$RUNNER_TEMP/test.toml:/etc/televault/config.toml:ro" televault:check check
+      - name: Check zero-config startup and web serving
+        run: |
+          # Internal Docker bridges need not publish ports. Probe loopback in
+          # the container's network namespace using the runner's curl binary.
+          docker run -d --name televault-zero --network none televault:check
+          cleanup() {
+            if [ "$?" -ne 0 ]; then docker logs televault-zero; fi
+            docker rm -fv televault-zero >/dev/null
+          }
+          trap cleanup EXIT
+          pid=$(docker inspect -f '{{.State.Pid}}' televault-zero)
+          test "$pid" -gt 0
+          probe() {
+            sudo nsenter --target "$pid" --net curl --noproxy '*' -fsS \
+              --retry 10 --retry-connrefused --retry-delay 1 --max-time 5 "http://127.0.0.1:8080$1"
+          }
+          probe /api/session >"$RUNNER_TEMP/session.json"
+          jq -e '.Create == true and .CSRF == ""' "$RUNNER_TEMP/session.json"
+          probe / >"$RUNNER_TEMP/televault.html"
+          grep -q 'id="app"' "$RUNNER_TEMP/televault.html"
       - uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: televault:check
@@ -72,6 +107,8 @@ jobs:
           file: Containerfile
           platforms: linux/amd64,linux/arm64
           build-args: VERSION=${{ github.ref_name }}
-          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
           push: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
-          tags: ${{ steps.image.outputs.repo }}:${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
+          tags: ${{ steps.image.outputs.repo }}:${{ github.ref_type == 'tag' && github.ref_name || github.sha }}${{ github.ref_type == 'tag' && format(',{0}:latest', steps.image.outputs.repo) || '' }}

@@ -1,0 +1,83 @@
+package vault
+
+import (
+	"bytes"
+	"crypto/rand"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestAdminBoundary(t *testing.T) {
+	t.Setenv("TV_DATA", t.TempDir())
+	t.Setenv("TV_HOST", "")
+	m := &management{base: defaults(""), ctx: t.Context()}
+	must(t, m.initAuth())
+	must(t, m.load())
+	m.rebuild()
+	defer m.shutdown()
+	h := m.handler()
+	var cookie *http.Cookie
+	var csrf string
+	post := func(path string, value any, expected int) *httptest.ResponseRecorder {
+		t.Helper()
+		b, e := json.Marshal(value)
+		must(t, e)
+		r := httptest.NewRequest("POST", "https://localhost/api/"+path, bytes.NewReader(b))
+		r.Header.Set("Content-Type", "application/json")
+		if cookie != nil {
+			r.AddCookie(cookie)
+		}
+		r.Header.Set("X-CSRF", csrf)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != expected {
+			t.Fatalf("%s: %d != %d", path, w.Code, expected)
+		}
+		return w
+	}
+	post("config", input{}, 401)
+	pass := rand.Text()
+	w := post("login", map[string]any{"Create": true, "Password": pass}, 200)
+	cookie = w.Result().Cookies()[0]
+	if !cookie.HttpOnly || !cookie.Secure || cookie.SameSite != http.SameSiteStrictMode {
+		t.Fatal("unsafe session")
+	}
+	b, e := os.ReadFile(filepath.Join(m.base.Data, "admin.json"))
+	must(t, e)
+	if bytes.Contains(b, []byte(pass)) {
+		t.Fatal("plaintext credential")
+	}
+	post("config", input{}, 403)
+	var s session
+	must(t, json.Unmarshal(w.Body.Bytes(), &s))
+	csrf = s.CSRF
+	p := m.state.Current
+	p.Token = rand.Text()
+	p.Key = rand.Text()
+	p.Step = 3
+	w = post("save", input{Settings: p}, 200)
+	if strings.Contains(w.Body.String(), p.Token) || strings.Contains(w.Body.String(), p.Key) {
+		t.Fatal("configuration exposed credentials")
+	}
+	post("save", input{Settings: p}, 400)
+	reloaded := &management{base: m.base}
+	must(t, reloaded.load())
+	if reloaded.state.Current.Step != 3 || reloaded.state.Current.Token != p.Token {
+		t.Fatal("lost setup state")
+	}
+	post("rollback", input{Settings: reloaded.state.Current}, 200)
+	if m.state.Current.Step != 2 || m.state.Current.Token != "" {
+		t.Fatal("rollback failed")
+	}
+	post("logout", input{}, 200)
+	post("config", input{}, 401)
+	for range 6 {
+		post("login", map[string]string{"Password": "bad"}, 403)
+	}
+	post("login", map[string]string{"Password": pass}, 429)
+}

@@ -29,29 +29,43 @@ type fakeServer struct {
 
 	healthStatus int
 
-	currentProfileID string
-	profiles         []map[string]any
-	subscriptions    []subscriptionView
-	operations       []string
-
+	currentProfileID    string
+	profiles            []map[string]any
+	subscriptions       []subscriptionView
+	operations          []string
 	sawAllProfilesQuery bool
 	profileQueries      []string
-
-	selected       string
-	selectPath     string
-	selectFailCode string
-
-	createCalls      int
-	updateCalls      int
-	lastCreateBody   string
-	lastUpdateBody   string
-	lastUpdateMethod string
+	selected            string
+	selectPath          string
+	selectFailCode      string
+	createCalls         int
+	updateCalls         int
+	lastCreateBody      string
+	lastUpdateBody      string
+	lastUpdateMethod    string
 
 	updateBusyRemaining int
 	updateDelay         time.Duration
 	updateNodes         int
 
 	putCalls int
+
+	healthVersion string
+
+	coreRunning         bool
+	coreType            string
+	runtimeState        string
+	currentProfileName  string
+	runningProfileID    string
+	runningProfileName  string
+	webVersion          string
+	configuredProxyPort int
+	runningProxyPort    int
+	listeners           []Listener
+
+	routingProfiles  []routingProfileView
+	routingRules     map[string][]RoutingRule
+	routingTemplates []routingTemplate
 }
 
 func newFakeServer(t *testing.T) *fakeServer {
@@ -63,6 +77,9 @@ func newFakeServer(t *testing.T) *fakeServer {
 		healthStatus: http.StatusOK,
 		updateDelay:  10 * time.Millisecond,
 		updateNodes:  1,
+		runtimeState: "running",
+		webVersion:   "8.0.5",
+		routingRules: map[string][]RoutingRule{},
 	}
 	f.server = httptest.NewServer(http.HandlerFunc(f.handle))
 	t.Cleanup(f.server.Close)
@@ -90,10 +107,14 @@ func (f *fakeServer) handle(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/api/health" {
 		f.mu.Lock()
 		status := f.healthStatus
+		version := f.healthVersion
 		f.mu.Unlock()
 		if status != http.StatusOK {
 			f.writeEnvelope(w, status, false, "unhealthy", "errors.internal", nil)
 			return
+		}
+		if version != "" {
+			w.Header().Set("X-v2rayn-WebAPI-version", version)
 		}
 		f.writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 		return
@@ -111,10 +132,21 @@ func (f *fakeServer) handle(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.URL.Path == "/api/status" && r.Method == http.MethodGet:
 		f.mu.Lock()
-		current := f.currentProfileID
+		status := Status{
+			CoreRunning:         f.coreRunning,
+			CoreType:            f.coreType,
+			RuntimeState:        f.runtimeState,
+			CurrentProfileID:    f.currentProfileID,
+			CurrentProfileName:  f.currentProfileName,
+			RunningProfileID:    f.runningProfileID,
+			RunningProfileName:  f.runningProfileName,
+			WebVersion:          f.webVersion,
+			ConfiguredProxyPort: f.configuredProxyPort,
+			RunningProxyPort:    f.runningProxyPort,
+			Listeners:           append([]Listener(nil), f.listeners...),
+		}
 		f.mu.Unlock()
-		f.writeEnvelope(w, http.StatusOK, true, "ok", "status.loaded",
-			map[string]any{"currentProfileId": current})
+		f.writeEnvelope(w, http.StatusOK, true, "ok", "status.loaded", status)
 	case r.URL.Path == "/api/profiles" && r.Method == http.MethodGet:
 		f.handleProfiles(w, r)
 	case strings.HasPrefix(r.URL.Path, "/api/profiles/") && strings.HasSuffix(r.URL.Path, "/select"):
@@ -135,6 +167,19 @@ func (f *fakeServer) handle(w http.ResponseWriter, r *http.Request) {
 		operations := append([]string(nil), f.operations...)
 		f.mu.Unlock()
 		f.writeEnvelope(w, http.StatusOK, true, "ok", "operations.loaded", operations)
+	case r.URL.Path == "/api/settings/routing-profiles" && r.Method == http.MethodGet:
+		f.mu.Lock()
+		profiles := append([]routingProfileView(nil), f.routingProfiles...)
+		f.mu.Unlock()
+		f.writeEnvelope(w, http.StatusOK, true, "ok", "routing.profilesLoaded", profiles)
+	case r.URL.Path == "/api/settings/core-templates" && r.Method == http.MethodGet:
+		f.mu.Lock()
+		templates := append([]routingTemplate(nil), f.routingTemplates...)
+		f.mu.Unlock()
+		f.writeEnvelope(w, http.StatusOK, true, "ok", "coreTemplates.loaded", templates)
+	case strings.HasPrefix(r.URL.Path, "/api/settings/routing-profiles/") &&
+		strings.HasSuffix(r.URL.Path, "/rules") && r.Method == http.MethodGet:
+		f.handleRoutingRules(w, r)
 	default:
 		f.writeEnvelope(w, http.StatusNotFound, false, "route_not_found", "errors.routeNotFound", nil)
 	}
@@ -335,6 +380,14 @@ func (f *fakeServer) finishUpdate(id string, nodes int, delay time.Duration) {
 			break
 		}
 	}
+}
+
+func (f *fakeServer) handleRoutingRules(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/settings/routing-profiles/"), "/rules")
+	f.mu.Lock()
+	rules := append([]RoutingRule(nil), f.routingRules[id]...)
+	f.mu.Unlock()
+	f.writeEnvelope(w, http.StatusOK, true, "ok", "routing.rulesLoaded", rules)
 }
 
 func (f *fakeServer) resetCalls() {

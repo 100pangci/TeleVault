@@ -44,7 +44,9 @@ func (s *service) offline() { s.online.Store(false); s.interrupt(""); s.http.Clo
 func (s *service) health(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	if e := s.api.Health(ctx); e != nil {
+	// Check verifies the selected profile, routing rules and a SOCKS5 CONNECT
+	// to Telegram, so the bot cannot silently use a direct or alternate route.
+	if e := s.api.Check(ctx, s.Socks); e != nil {
 		return e
 	}
 	s.http.CloseIdleConnections()
@@ -127,8 +129,11 @@ func (s *service) process(ctx context.Context, j job) error {
 	var total int64
 	unknown := false
 	for _, it := range p.Messages {
-		if it.Size < 0 || it.Size > s.MaxBytes-total {
-			return capacity
+		if it.Size < 0 {
+			return invalid
+		}
+		if it.Size > s.MaxBytes || it.Size > s.MaxBytes-total {
+			return errTooLarge
 		}
 		unknown = unknown || it.Size == 0
 		total += it.Size
@@ -147,7 +152,7 @@ func (s *service) process(ctx context.Context, j job) error {
 	if unknown {
 		total = 0
 	}
-	if e = changed(s.q.Exec(`UPDATE jobs SET state='DOWNLOADING',total=? WHERE id=? AND state='RESOLVING'`, total, j.ID)); e != nil {
+	if e = changed(s.q.Exec(`UPDATE jobs SET state='DOWNLOADING',total=?,bytes=?,speed=0,error='',updated=unixepoch() WHERE id=? AND state='RESOLVING'`, total, n, j.ID)); e != nil {
 		return e
 	}
 	run, cancel := context.WithCancel(ctx)
@@ -156,32 +161,49 @@ func (s *service) process(ctx context.Context, j job) error {
 	go func() { done <- s.download(run, j, p) }()
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
-	last := time.Now()
 	prev := n
+	lastSample := time.Now()
+	lastNotify := time.Now()
 loop:
 	for {
 		select {
 		case e = <-done:
 			break loop
 		case <-tick.C:
-			n, err := usage(dir)
+			// Cross-process pause/cancel: the management frontend may update
+			// the database without access to this process's cancel function.
+			if state, err := s.q.stateOf(ctx, j.ID); err == nil && state != StateDownloading {
+				cancel()
+				<-done
+				return errStateChanged
+			}
+			cur, err := usage(dir)
 			if err != nil || !s.room(0) {
 				cancel()
 				<-done
+				if err != nil {
+					return err
+				}
 				return capacity
 			}
-			_, _ = s.q.Exec("UPDATE jobs SET bytes=? WHERE id=?", n, j.ID)
-			if time.Since(last) >= 10*time.Second {
-				j.Bytes = n
-				j.Total = total
-				s.notify(ctx, j, int64(float64(max(0, n-prev))/time.Since(last).Seconds()))
-				prev = n
-				last = time.Now()
+			elapsed := time.Since(lastSample).Seconds()
+			var speed int64
+			if elapsed > 0 && cur >= prev {
+				speed = int64(float64(cur-prev) / elapsed)
+			}
+			_, _ = s.q.Exec(`UPDATE jobs SET bytes=?,speed=?,updated=unixepoch() WHERE id=? AND state='DOWNLOADING'`, cur, speed, j.ID)
+			prev, lastSample = cur, time.Now()
+			if time.Since(lastNotify) >= 10*time.Second {
+				s.notify(ctx, j)
+				lastNotify = time.Now()
 			}
 		}
 	}
 	if e != nil {
 		return e
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
 	names, e := validateFiles(dir, p)
 	if e != nil {
@@ -208,6 +230,30 @@ loop:
 	}
 	return s.q.stage(j, files)
 }
+
+func failure(j job, e error, interrupted bool) (State, int, int64, ErrorCode) {
+	state, attempts, delay := StateRetryWait, j.Attempts+1, int64(10<<min(j.Attempts, 6))
+	code := ErrorCodeOf(e)
+	switch {
+	case interrupted:
+		return StateQueued, j.Attempts, 0, ""
+	case errors.Is(e, capacity):
+		return StateRetryWait, j.Attempts, 60, CodeCapacity
+	case errors.Is(e, errTooLarge):
+		return StateFailed, j.Attempts, 0, CodeTooLarge
+	case errors.Is(e, invalid), errors.Is(e, errForward), errors.Is(e, errUnauthorized):
+		return StateFailed, j.Attempts, 0, code
+	case errors.Is(e, errConflict), errors.Is(e, errStateChanged):
+		return StateQueued, j.Attempts, 0, ""
+	case attempts >= 6:
+		return StateFailed, attempts, 0, CodeRetryLimit
+	}
+	if code == CodeInternal {
+		code = CodeDownload
+	}
+	return state, attempts, delay, code
+}
+
 func (s *service) downloads(ctx context.Context) {
 	for ctx.Err() == nil {
 		if !s.online.Load() {
@@ -228,31 +274,23 @@ func (s *service) downloads(ctx context.Context) {
 		s.stop = cancel
 		s.mu.Unlock()
 		fresh, err := s.q.get(j.ID)
-		if err != nil || fresh.State != "RESOLVING" || !s.online.Load() {
+		if err != nil || fresh.State != StateResolving || !s.online.Load() {
 			cancel()
 		}
 		e = s.process(run, j)
-		interrupted := run.Err() != nil
+		interrupted := run.Err() != nil || errors.Is(e, errStateChanged)
 		cancel()
 		s.mu.Lock()
 		s.stop = nil
 		s.current = ""
 		s.mu.Unlock()
 		if e != nil {
-			state, attempts, delay := "RETRY_WAIT", j.Attempts+1, 10<<min(j.Attempts, 6)
-			switch {
-			case interrupted:
-				state, attempts, delay = "QUEUED", j.Attempts, 0
-			case errors.Is(e, capacity):
-				attempts, delay = j.Attempts, 60
-			case errors.Is(e, invalid) || attempts >= 6:
-				state = "FAILED"
-			}
-			if _, err = s.q.Exec(`UPDATE jobs SET state=?,attempts=?,due=unixepoch()+? WHERE id=? AND state IN ('RESOLVING','DOWNLOADING')`, state, attempts, delay, j.ID); err != nil {
+			state, attempts, delay, code := failure(j, e, interrupted)
+			if _, err = s.q.Exec(`UPDATE jobs SET state=?,attempts=?,due=unixepoch()+?,error=?,speed=0,updated=unixepoch() WHERE id=? AND state IN ('RESOLVING','DOWNLOADING')`, string(state), attempts, delay, string(code), j.ID); err != nil {
 				slog.Error("task transition failed")
 			}
 		}
-		s.notify(ctx, j, 0)
+		s.notify(ctx, j)
 	}
 }
 func (s *service) archive(ctx context.Context, j job) error {
@@ -260,7 +298,7 @@ func (s *service) archive(ctx context.Context, j job) error {
 		var f file
 		e := s.q.QueryRow(`SELECT name,sha,size FROM files WHERE job=? AND receipt IS NULL LIMIT 1`, j.ID).Scan(&f.Name, &f.SHA, &f.Size)
 		if errors.Is(e, sql.ErrNoRows) {
-			return changed(s.q.Exec(`UPDATE jobs SET state='COMPLETED' WHERE id=? AND state='ARCHIVING' AND EXISTS(SELECT 1 FROM files WHERE job=jobs.id) AND NOT EXISTS(SELECT 1 FROM files WHERE job=jobs.id AND receipt IS NULL)`, j.ID))
+			return changed(s.q.Exec(`UPDATE jobs SET state='COMPLETED',error='',speed=0,updated=unixepoch() WHERE id=? AND state='ARCHIVING' AND EXISTS(SELECT 1 FROM files WHERE job=jobs.id) AND NOT EXISTS(SELECT 1 FROM files WHERE job=jobs.id AND receipt IS NULL)`, j.ID))
 		}
 		if e != nil {
 			return e
@@ -268,7 +306,7 @@ func (s *service) archive(ctx context.Context, j job) error {
 		request := storage.Request{Task: j.ID, Name: f.Name, Backend: j.Backend, Size: f.Size, SHA256: f.SHA}
 		receipt, e := storage.Call(ctx, s.Socket, request)
 		if e != nil || !storage.MatchesReceipt(receipt, request) {
-			return errors.New("storage unavailable")
+			return errStorage
 		}
 		if e = changed(s.q.Exec(`UPDATE files SET receipt=? WHERE job=? AND name=? AND receipt IS NULL`, receipt, j.ID, f.Name)); e != nil {
 			return e
@@ -279,7 +317,7 @@ func (s *service) archive(ctx context.Context, j job) error {
 func (s *service) cleanup() error {
 	var id string
 	var f file
-	e := s.q.QueryRow(`SELECT job,name,sha,size FROM files JOIN jobs ON job=id WHERE state='COMPLETED' AND receipt IS NOT NULL AND cleaned=0 LIMIT 1`).Scan(&id, &f.Name, &f.SHA, &f.Size)
+	e := s.q.QueryRow(`SELECT files.job,files.name,files.sha,files.size FROM files JOIN jobs ON files.job=jobs.id WHERE jobs.state='COMPLETED' AND files.receipt IS NOT NULL AND files.cleaned=0 LIMIT 1`).Scan(&id, &f.Name, &f.SHA, &f.Size)
 	if e != nil {
 		return e
 	}
@@ -301,6 +339,7 @@ func (s *service) cleanup() error {
 	if e == nil {
 		_ = os.Remove(filepath.Dir(path))
 		_ = os.Remove(filepath.Join(s.Data, id+".json"))
+		_, _ = s.q.Exec(`UPDATE jobs SET cleaned=1,updated=unixepoch() WHERE id=? AND NOT EXISTS(SELECT 1 FROM files WHERE job=? AND cleaned=0)`, id, id)
 	}
 	return e
 }
@@ -316,9 +355,13 @@ func (s *service) archives(ctx context.Context) {
 			wait(ctx, 3*time.Second)
 			continue
 		}
-		if e = s.archive(ctx, j); e != nil {
-			_, _ = s.q.Exec(`UPDATE jobs SET state='WAITING_FOR_VOLUME',due=unixepoch()+60 WHERE id=? AND state='ARCHIVING'`, j.ID)
+		if e = s.archive(ctx, j); e != nil && ctx.Err() == nil {
+			code := ErrorCodeOf(e)
+			if code == CodeInternal || code == CodeInvalid {
+				code = CodeStorage
+			}
+			_, _ = s.q.Exec(`UPDATE jobs SET state='WAITING_FOR_VOLUME',due=unixepoch()+60,error=?,speed=0,updated=unixepoch() WHERE id=? AND state='ARCHIVING'`, string(code), j.ID)
 		}
-		s.notify(ctx, j, 0)
+		s.notify(ctx, j)
 	}
 }

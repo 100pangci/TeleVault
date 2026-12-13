@@ -1,0 +1,132 @@
+name: Upstream compatibility
+
+# Keep the pinned tdl and v2rayN versions current without accepting an upstream
+# release blindly: download and verify the artifacts, run the signed-off CLI
+# contract and, for v2rayN, the real WebAPI integration test. Only then open a
+# pull request with the updated pins.
+on:
+  schedule:
+    - cron: '23 4 * * 2'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upstream-compatibility
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build the web bundle
+        working-directory: web
+        run: npm ci --no-audit --no-fund && npm run build
+      - name: Install the Playwright browser
+        working-directory: web
+        run: npx playwright install --with-deps chromium
+      - name: Run the web tests
+        working-directory: web
+        run: npm test
+      - name: Restore the committed placeholder
+        run: git checkout -- web/dist/placeholder
+      - name: Verify and apply upstream updates
+        run: bash scripts/upstream.sh --update
+      - id: diff
+        name: Detect updated pins
+        run: |
+          if git diff --quiet; then
+            echo changed=false >> "$GITHUB_OUTPUT"
+            echo "::notice::Upstream pins are current."
+          else
+            echo changed=true >> "$GITHUB_OUTPUT"
+            git diff --stat
+          fi
+      - name: Test the updated Go tree
+        if: steps.diff.outputs.changed == 'true'
+        run: go test -count=1 -timeout 8m ./...
+      - name: Exercise the updated v2rayN WebAPI
+        if: steps.diff.outputs.changed == 'true'
+        run: |
+          if git diff --name-only | grep -q '^deploy/v2rayn/'; then
+            bash scripts/ci-webapi.sh
+          fi
+      - name: Save tested changes only
+        if: steps.diff.outputs.changed == 'true'
+        run: git diff -- internal/vault/tdl.go scripts/fetch-tdl.sh deploy/v2rayn/Containerfile deploy/v2rayn/compose.yaml deploy/quadlet/v2rayn.container README.md README.zh-CN.md THIRD_PARTY.md docs/acceptance.md docs/proxy.md > "$RUNNER_TEMP/pins.patch"
+      - uses: actions/upload-artifact@v4
+        if: steps.diff.outputs.changed == 'true'
+        with:
+          name: pins
+          path: ${{ runner.temp }}/pins.patch
+  propose:
+    needs: update
+    if: needs.update.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.UPSTREAM_TOKEN || secrets.GITHUB_TOKEN }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: pins
+          path: ${{ runner.temp }}
+      - id: pr
+        name: Open pull request
+        env:
+          GH_TOKEN: ${{ secrets.UPSTREAM_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          branch="upstream/compat-$(date -u +%Y%m%d-%H%M%S)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git apply --index "$RUNNER_TEMP/pins.patch"
+          git commit -m "chore: update compatibility-tested upstream pins"
+          git push origin "$branch"
+          body=$(cat <<'EOF'
+          Automated update of the pinned tdl and/or v2rayN releases.
+
+          Checks applied to the components that changed:
+
+          - tdl archives matched the checksums published with the release.
+          - `TestOfficialCLI` passed against the new tdl binary.
+          - The v2rayN x64 bundle matched the release asset digest and exposed
+            the expected files and build metadata.
+          - The updated v2rayN WebAPI passed the real integration test.
+          - The full Go test suite passed.
+
+          Review the version and upstream contract references in the diff. Do
+          not merge if the upstream release notes describe incompatible CLI or
+          WebAPI changes that the tests do not cover.
+          EOF
+          )
+          url=$(gh pr create --base main --head "$branch" \
+            --title "chore: update compatibility-tested upstream pins" \
+            --body "$body")
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+      - name: Enable auto-merge
+        if: vars.UPSTREAM_AUTO_MERGE == 'true' && steps.pr.outputs.url != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.UPSTREAM_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          gh pr merge --auto --squash --delete-branch "${{ steps.pr.outputs.url }}" ||
+            echo "::warning::Enable auto-merge in the repository settings to merge after checks pass."

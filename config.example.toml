@@ -1,6 +1,14 @@
-# Replace Owner and Users with the numeric ID of your logged-in Telegram account.
+# Optional deployment defaults for CLI commands and a new installation.
+# The web interface stores runtime settings in $TV_DATA/management.json, so a
+# zero-config container starts without this file. Keep a real copy out of Git
+# and readable only by the service user.
+#
+# Replace Owner and Users with the numeric ID of your logged-in Telegram
+# account. The unedited example is intentionally invalid.
 Owner = 0
 Users = []
+
+# Container paths. Override the data directory with TV_DATA when needed.
 Data = "/data"
 Stage = "/staging"
 Socket = "/run/televault/agent.sock"

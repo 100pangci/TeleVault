@@ -32,7 +32,7 @@ func TestExampleConfig(t *testing.T) {
 		backend.MountPoint != "/mnt/media" {
 		t.Fatalf("unexpected backend: %+v", backend)
 	}
-	number, matched, err := volumeNumber("大好き7.hc", backend.pattern(), backend.NumberGroup)
+	number, matched, err := volumeNumber("volume7.hc", backend.pattern(), backend.NumberGroup)
 	if err != nil || !matched || number != 7 {
 		t.Fatalf("example pattern: number=%d matched=%v err=%v", number, matched, err)
 	}

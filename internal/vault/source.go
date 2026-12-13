@@ -1,6 +1,7 @@
 package vault
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -11,17 +12,55 @@ import (
 
 // Source contains only validated peer names/IDs. Never pass user supplied flags to tdl.
 type Source struct {
-	Peer               string
-	Topic, First, Last int
-	Mode, Extensions   string
-	Album              bool
-	Forward            *Forward
+	Peer       string   `json:"peer"`
+	Topic      int      `json:"topic,omitempty"`
+	First      int      `json:"first,omitempty"`
+	Last       int      `json:"last,omitempty"`
+	Mode       string   `json:"mode,omitempty"`
+	Extensions string   `json:"extensions,omitempty"`
+	Album      bool     `json:"album,omitempty"`
+	Forward    *Forward `json:"forward,omitempty"`
 }
+
 type Forward struct {
-	BotID, Size   int64
-	Date, Update  int
-	Name, Caption string
-	Photo         bool
+	BotID   int64  `json:"bot_id"`
+	Size    int64  `json:"size,omitempty"`
+	Date    int    `json:"date"`
+	Update  int    `json:"update"`
+	Name    string `json:"name,omitempty"`
+	Caption string `json:"caption,omitempty"`
+	Photo   bool   `json:"photo,omitempty"`
+}
+
+// sourceKey mirrors the original untagged Source encoding. The dedup key must
+// stay stable across JSON tag changes so upgrades do not duplicate active jobs.
+type sourceKey struct {
+	Peer       string
+	Topic      int
+	First      int
+	Last       int
+	Mode       string
+	Extensions string
+	Album      bool
+	Forward    *forwardKey
+}
+
+type forwardKey struct {
+	BotID        int64
+	Size         int64
+	Date, Update int
+	Name         string
+	Caption      string
+	Photo        bool
+}
+
+func (s Source) keyJSON() []byte {
+	k := sourceKey{Peer: s.Peer, Topic: s.Topic, First: s.First, Last: s.Last, Mode: s.Mode, Extensions: s.Extensions, Album: s.Album}
+	if f := s.Forward; f != nil {
+		k.Forward = &forwardKey{BotID: f.BotID, Size: f.Size, Date: f.Date, Update: f.Update, Name: f.Name, Caption: f.Caption, Photo: f.Photo}
+	}
+	b, _ := json.Marshal(k)
+	return b
 }
 
 var link = regexp.MustCompile(`^https://t\.me/([a-zA-Z][a-zA-Z0-9_]{3,31}|c/[1-9][0-9]{0,15})(?:/([1-9][0-9]{0,9}))?(?:/([1-9][0-9]{0,9}))?/?$`)
@@ -90,6 +129,7 @@ func parse(raw string, history bool) (Source, error) {
 	}
 	return s, nil
 }
+
 func (s Source) exportArgs(out string) []string {
 	a, b := s.First, s.Last
 	if s.Album {

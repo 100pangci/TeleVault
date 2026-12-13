@@ -1,3 +1,4 @@
+# Keep the build context limited to what the Containerfile copies.
 **
 !go.mod
 !go.sum
@@ -9,6 +10,19 @@
 !internal/**
 !scripts/
 !scripts/notices.sh
+!web/
+!web/**
+
+# The frontend is installed and compiled inside the image. Never send local
+# dependencies, test output or a previous build to the daemon.
+web/node_modules/
+web/tests/
+web/playwright.config.ts
+web/dist/
+web/test-results/
+web/playwright-report/
+
+# Never bake host configuration, databases or secrets into the context.
 **/secrets/
 **/*.db*
 **/config.toml

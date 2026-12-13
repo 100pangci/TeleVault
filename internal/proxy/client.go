@@ -6,9 +6,9 @@
 // credential on every protected request. Sessions are cached and transparently
 // recreated once after an HTTP 401.
 //
-// The package deliberately does not check the local SOCKS listener, stop or
-// resume downloads, or manage retry/backoff policy for the caller. Those
-// responsibilities stay in the main program.
+// The package provides a SOCKS5 dialer and Telegram route/reachability checks
+// for callers. Download pausing, node-selection policy and retry/backoff remain
+// caller responsibilities.
 package proxy
 
 import (
@@ -102,7 +102,7 @@ type Client struct {
 //
 // Surrounding ASCII whitespace is trimmed. The key itself is never logged.
 func New(baseURL, secret string) *Client {
-	c := &Client{http: &http.Client{}}
+	c := &Client{http: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 
 	base, err := normalizeBaseURL(baseURL)
 	if err != nil {
@@ -187,33 +187,8 @@ func (c *Client) checkConfigured() error {
 // from the public /api/health endpoint. It validates the client configuration
 // but deliberately does not authenticate, so it is cheap enough for polling.
 func (c *Client) Health(ctx context.Context) error {
-	if err := c.checkConfigured(); err != nil {
-		return err
-	}
-
-	resp, body, err := c.roundTrip(ctx, http.MethodGet, "/api/health", nil, nil, "")
-	if err != nil {
-		return err
-	}
-	if resp.StatusCode != http.StatusOK {
-		return &Error{
-			Method:     http.MethodGet,
-			Path:       "/api/health",
-			StatusCode: resp.StatusCode,
-			Message:    trimBody(body),
-		}
-	}
-
-	var health struct {
-		Status string `json:"status"`
-	}
-	if err := json.Unmarshal(body, &health); err != nil {
-		return fmt.Errorf("proxy: invalid /api/health response: %w", err)
-	}
-	if health.Status != "ok" {
-		return fmt.Errorf("proxy: v2rayN health status is %q", health.Status)
-	}
-	return nil
+	_, err := c.health(ctx)
+	return err
 }
 
 // Nodes returns all profiles known to v2rayN as the compact JSON array from
@@ -235,9 +210,9 @@ func (c *Client) Nodes(ctx context.Context) (string, error) {
 
 // Switch selects a profile by its indexId. v2rayN persists the selection and
 // starts (or restarts) the Core against it through POST
-// /api/profiles/{id}/select. A successful return therefore means the Core
-// reported a running local listener; the caller still owns the independent
-// SOCKS check.
+// /api/profiles/{id}/select. A successful return means v2rayN accepted the
+// operation; call Status or Check to confirm the new profile is actually
+// running and reachable through SOCKS.
 func (c *Client) Switch(ctx context.Context, id string) error {
 	if strings.TrimSpace(id) == "" {
 		return errors.New("proxy: profile id is empty")
@@ -246,25 +221,6 @@ func (c *Client) Switch(ctx context.Context, id string) error {
 	path := "/api/profiles/" + url.PathEscape(id) + "/select"
 	_, err := c.doJSON(ctx, http.MethodPost, path, nil, nil, true)
 	return err
-}
-
-// Current returns the selected profile indexId from GET /api/status. The value
-// is the persisted selection and may differ from the profile that is actually
-// running; use the caller's SOCKS check for liveness. An unselected instance
-// returns an empty string and a nil error.
-func (c *Client) Current(ctx context.Context) (string, error) {
-	data, err := c.doJSON(ctx, http.MethodGet, "/api/status", nil, nil, true)
-	if err != nil {
-		return "", err
-	}
-
-	var status struct {
-		CurrentProfileID string `json:"currentProfileId"`
-	}
-	if err := json.Unmarshal(data, &status); err != nil {
-		return "", fmt.Errorf("proxy: invalid /api/status response: %w", err)
-	}
-	return status.CurrentProfileID, nil
 }
 
 // Subscribe makes url a v2rayN subscription and waits for its asynchronous

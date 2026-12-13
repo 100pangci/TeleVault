@@ -1,0 +1,187 @@
+import { ref } from "vue";
+export const lang = ref(
+  localStorage.getItem("language") ||
+    (navigator.language.startsWith("zh")
+      ? /TW|HK|Hant/.test(navigator.language)
+        ? "zh-TW"
+        : "zh-CN"
+      : "en"),
+);
+export const t = (cn: string, en: string, tw = cn) =>
+  lang.value === "en" ? en : lang.value === "zh-TW" ? tw : cn;
+export const csrf = ref(""),
+  busy = ref(false),
+  message = ref(""),
+  failure = ref("");
+export async function api<T = any>(
+  path: string,
+  body: unknown = {},
+): Promise<T> {
+  const r = await fetch(
+    "/api/" + path,
+    path === "session"
+      ? {}
+      : {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-CSRF": csrf.value },
+          body: JSON.stringify(body),
+        },
+  );
+  if (r.status === 401) csrf.value = "";
+  if (!r.ok) throw Error((await r.text()).trim());
+  return r.json();
+}
+export async function run(fn: () => Promise<unknown>) {
+  if (busy.value) return;
+  busy.value = true;
+  message.value = "";
+  failure.value = "";
+  try {
+    await fn();
+  } catch (err) {
+    failure.value = (err as Error).message;
+  } finally {
+    busy.value = false;
+  }
+}
+export function bytes(n?: number) {
+  if (n == null) return "—";
+  const i = Math.max(0, Math.min(4, Math.floor(Math.log2(n || 1) / 10)));
+  return (
+    (n / 1024 ** i).toFixed(i ? 1 : 0) +
+    " " +
+    ["B", "KiB", "MiB", "GiB", "TiB"][i]
+  );
+}
+export interface Settings {
+  Revision: number;
+  Step: number;
+  Key: string;
+  Token: string;
+  WebAPI: string;
+  Socks: string;
+  Backend: string;
+  Stage: string;
+  Users: number[];
+  Owner: number;
+  Threads: number;
+  Limit: number;
+  MaxBytes: number;
+  ReserveBytes: number;
+}
+export interface Task {
+  id: string;
+  backend: string;
+  state: string;
+  user: number;
+  source: { peer: string; first: number };
+  attempts: number;
+  speed: number;
+  bytes: number;
+  total: number;
+  error: string;
+  files: { name: string; size: number; archived: boolean; cleaned: boolean }[];
+}
+export const labels = () =>
+  ({
+    logged_in: t("本地会话已登录", "Signed in locally", "本機工作階段已登入"),
+    logged_out: t("未登录", "Signed out", "未登入"),
+    pending: t("等待输入", "Pending", "等待輸入"),
+    unverified: t("会话未验证", "Unverified session", "工作階段未驗證"),
+    cleanup: t(
+      "清理失败，请稍后重试",
+      "Cleanup failed. Try again later.",
+      "清理失敗，請稍後重試",
+    ),
+    unauthorized: t("无权操作", "Access denied", "無權操作"),
+    not_found: t("未找到任务", "Task not found", "找不到任務"),
+    internal: t("内部错误", "Internal error", "內部錯誤"),
+    session: t("会话已过期", "Session expired", "工作階段已過期"),
+    save: t("保存失败", "Save failed", "儲存失敗"),
+    credentials: t(
+      "密码不正确或长度不符合要求",
+      "Invalid credentials or length",
+      "密碼不正確或長度不符",
+    ),
+    limited: t(
+      "尝试过多，请稍后重试",
+      "Too many attempts. Try again in a minute.",
+      "嘗試過多，請稍後重試",
+    ),
+    invalid: t(
+      "请检查输入值和范围",
+      "Check the input and limits",
+      "請檢查輸入值和範圍",
+    ),
+    conflict: t(
+      "状态已改变，请刷新",
+      "State changed. Reload this page.",
+      "狀態已變更，請重新整理",
+    ),
+    busy: t(
+      "正在执行其他操作",
+      "Another operation is in progress",
+      "正在執行其他操作",
+    ),
+    storage: t(
+      "无法连接存储代理或策略不被允许",
+      "Storage agent unavailable or policy denied",
+      "無法連接儲存代理或策略遭拒",
+    ),
+    proxy: t(
+      "请检查 WebAPI、节点、路由和 SOCKS5",
+      "Check WebAPI, node, routing and SOCKS5",
+      "請檢查 WebAPI、節點、路由與 SOCKS5",
+    ),
+    telegram: t(
+      "主账号不可用，请检查 tdl 和代理",
+      "Account unavailable. Check tdl and proxy.",
+      "主帳號無法使用，請檢查 tdl 與代理",
+    ),
+    bot: t(
+      "请检查 Bot Token 和代理",
+      "Check Bot Token and proxy",
+      "請檢查 Bot Token 和代理",
+    ),
+    incomplete: t(
+      "环境检查未通过",
+      "Environment check failed",
+      "環境檢查未通過",
+    ),
+    stage_busy: t(
+      "请先处理现有任务",
+      "Finish existing tasks first",
+      "請先處理現有任務",
+    ),
+    database: t(
+      "任务数据库不可用",
+      "Task database unavailable",
+      "任務資料庫無法使用",
+    ),
+    QUEUED: t("排队中", "Queued", "排隊中"),
+    CONFIRM: t("待确认", "Awaiting confirmation", "待確認"),
+    RESOLVING: t("解析中", "Resolving"),
+    DOWNLOADING: t("下载中", "Downloading", "下載中"),
+    RETRY_WAIT: t("等待重试", "Retry pending", "等待重試"),
+    FAILED: t("失败", "Failed", "失敗"),
+    CANCELLED: t("已取消", "Cancelled"),
+    WAITING_FOR_VOLUME: t("等待挂载", "Waiting for volume", "等待掛載"),
+    STAGED: t("已暂存", "Staged", "已暫存"),
+    ARCHIVING: t("归档中", "Archiving", "歸檔中"),
+    COMPLETED: t("已完成", "Completed"),
+    PAUSED: t("已暂停", "Paused", "已暫停"),
+    pause: t("暂停", "Pause", "暫停"),
+    resume: t("继续", "Resume", "繼續"),
+    cancel: t("取消", "Cancel"),
+    retry: t("重试", "Retry", "重試"),
+    archive: t("立即归档", "Archive now", "立即歸檔"),
+    clean: t("清理暂存", "Clean staging", "清理暫存"),
+    confirm: t("确认", "Confirm", "確認"),
+    capacity: t("暂存容量不足", "Staging full", "暫存容量不足"),
+    offline: t("离线", "Offline", "離線"),
+    download: t("下载失败", "Download failed", "下載失敗"),
+    too_large: t("文件过大", "File too large", "檔案過大"),
+    retry_limit: t("超出重试次数", "Retry limit exceeded", "超出重試次數"),
+    forward: t("转发关联失败", "Forward mismatch", "轉發關聯失敗"),
+  }) as Record<string, string>;
+export const text = (key: string) => labels()[key] || key;
