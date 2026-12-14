@@ -691,7 +691,7 @@ func TestFailureClassification(t *testing.T) {
 		code ErrorCode
 	}{
 		{invalid, CodeInvalid}, {capacity, CodeCapacity}, {errTooLarge, CodeTooLarge},
-		{errStorage, CodeStorage}, {errForward, CodeForward}, {errUnauthorized, CodeUnauthorized},
+		{errStorage, CodeStorage}, {errAwaitingConfirmation, CodeConfirm}, {errArchiveDeclined, CodeDeclined}, {errForward, CodeForward}, {errUnauthorized, CodeUnauthorized},
 		{errConflict, CodeConflict}, {sql.ErrNoRows, CodeNotFound}, {errors.New("x"), CodeInternal},
 		{fail(CodeDownload, errors.New("x")), CodeDownload},
 	} {

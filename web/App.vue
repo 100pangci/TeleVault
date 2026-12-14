@@ -58,8 +58,17 @@ const create = ref(false),
   users = ref(""),
   subscription = ref(""),
   nodes = ref<ProxyNode[]>([]),
+  nodeSearch = ref(""),
   answer = ref(""),
   checks = ref<Record<string, boolean>>({});
+const visibleNodes = computed(() => {
+  const query = nodeSearch.value.trim().toLocaleLowerCase();
+  return query
+    ? nodes.value.filter((node) =>
+        (node.Name || node.ID).toLocaleLowerCase().includes(query),
+      )
+    : nodes.value;
+});
 const steps = computed(() => [
   t("概览", "Overview", "概覽"),
   t("创建管理员", "Create administrator", "建立管理員"),
@@ -192,6 +201,7 @@ watch(csrf, (v) => {
     settings.value = undefined;
     live.value = {};
     nodes.value = [];
+    nodeSearch.value = "";
     answer.value = "";
     subscription.value = "";
     checks.value = {};
@@ -276,8 +286,9 @@ async function proxy(op: string, value = "") {
   if (op === "nodes") nodes.value = res;
   if (op === "subscribe") {
     subscription.value = "";
-    nodes.value = [];
+    nodes.value = await api("proxy/nodes", {});
   }
+  if (op === "refresh") nodes.value = await api("proxy/nodes", {});
   message.value = t("操作成功", "Success");
 }
 async function telegram(op: string) {
@@ -602,7 +613,23 @@ const label = (s: string) =>
                   }}
                 </button>
               </div>
+              <small>{{
+                t(
+                  "已启用的订阅每 24 小时自动更新。",
+                  "Enabled subscriptions refresh automatically every 24 hours.",
+                  "已啟用的訂閱每 24 小時自動更新。",
+                )
+              }}</small>
             </form>
+            <button
+              type="button"
+              class="tonal"
+              @click="run(() => proxy('refresh'))"
+            >
+              <RefreshCw aria-hidden="true" />{{
+                t("立即更新订阅", "Refresh subscriptions", "立即更新訂閱")
+              }}
+            </button>
             <h2>
               {{ steps[3] }} <small>({{ nodes.length }})</small>
             </h2>
@@ -617,39 +644,35 @@ const label = (s: string) =>
                 )
               "
             />
-            <div class="node-list">
-              <div
-                v-for="node in nodes"
+            <label v-if="nodes.length">
+              {{ t("搜索节点", "Search nodes", "搜尋節點") }}
+              <input v-model="nodeSearch" type="search" />
+            </label>
+            <EmptyState
+              v-if="nodes.length && !visibleNodes.length"
+              :title="t('没有匹配节点', 'No matching nodes', '沒有符合的節點')"
+            />
+            <div class="node-grid">
+              <button
+                v-for="node in visibleNodes"
                 :key="node.ID"
-                class="node-row"
-                :class="{
-                  selected:
-                    !!node.Name &&
-                    node.Name === live.Proxy?.Node &&
-                    nodes.filter((n) => n.Name === node.Name).length === 1,
-                }"
+                class="node-tile"
+                type="button"
+                :aria-label="node.Name || node.ID"
+                :aria-pressed="node.ID === live.Proxy?.NodeID"
+                @click="run(() => proxy('switch', node.ID))"
               >
-                <Globe aria-hidden="true" />
-                <div>
-                  <strong>{{ node.Name || node.ID }}</strong><small
-                    v-if="node.Name && node.Name === live.Proxy?.Node"
-                    >{{
-                      t(
-                        "与当前节点名称相符",
-                        "Matches current node name",
-                        "與目前節點名稱相符",
-                      )
-                    }}</small
+                <span class="node-tile-icon"
+                  ><Globe aria-hidden="true" />
+                  <span
+                    v-if="node.ID === live.Proxy?.NodeID"
+                    class="node-current"
                   >
-                </div>
-                <button
-                  class="tonal"
-                  :aria-label="node.Name || node.ID"
-                  @click="run(() => proxy('switch', node.ID))"
-                >
-                  {{ t("切换", "Select", "切換") }}
-                </button>
-              </div>
+                    {{ t("当前", "Current", "目前") }}
+                  </span>
+                </span>
+                <strong>{{ node.Name || node.ID }}</strong>
+              </button>
             </div>
           </template>
           <template v-if="page === 4">

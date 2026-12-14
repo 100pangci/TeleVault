@@ -1,12 +1,17 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import { taskStateText } from "./client";
 const props = defineProps<{
   state?: string;
+  taskError?: string;
   tone?: "success" | "warning" | "error" | "running" | "neutral";
 }>();
 const color = computed(
   () =>
     props.tone ||
+    (props.state === "WAITING_FOR_VOLUME" && props.taskError === "storage"
+      ? "error"
+      : undefined) ||
     (["COMPLETED", "approved", "logged_in", "ready"].includes(props.state || "")
       ? "success"
       : ["FAILED", "declined", "offline", "error"].includes(props.state || "")
@@ -33,6 +38,7 @@ const color = computed(
 </script>
 <template>
   <span class="status-badge" :class="'status-' + color"
-    ><span class="status-dot" aria-hidden="true"></span><slot
-  /></span>
+    ><span class="status-dot" aria-hidden="true"></span
+    ><slot>{{ taskStateText(state, taskError) }}</slot></span
+  >
 </template>

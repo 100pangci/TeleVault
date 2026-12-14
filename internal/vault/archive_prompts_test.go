@@ -47,7 +47,7 @@ func TestArchivePromptDecisionDeletesMessage(t *testing.T) {
 		t.Run(op, func(t *testing.T) {
 			s, client, q, rec := newBotService(t)
 			target, status, pending := archivePromptFixture(t, s)
-			if !errors.Is(s.authorize(t.Context(), target, *status, pending), errStorage) {
+			if !errors.Is(s.authorize(t.Context(), target, *status, pending), errAwaitingConfirmation) {
 				t.Fatal("unapproved archive")
 			}
 			c, e := s.request(target.Name)

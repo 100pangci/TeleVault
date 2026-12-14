@@ -564,7 +564,7 @@ watch(
         <div class="row">
           <strong>{{ file.Name }}</strong>
           <span class="badge">{{ file.Target }}</span>
-          <StatusBadge :state="file.State">{{ text(file.State) }}</StatusBadge>
+          <StatusBadge :state="file.State" :task-error="file.Error" />
         </div>
         <p>{{ bytes(file.Size) }} · {{ when(file.Updated) }}</p>
       </article>

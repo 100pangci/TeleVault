@@ -6,6 +6,8 @@ import {
   t,
   text,
   labels,
+  isArchiveWait,
+  taskErrorText,
   bytes,
   type Task,
   message,
@@ -137,8 +139,9 @@ async function act(op: string, id = "") {
   />
   <div v-else class="task-table">
     <div class="task-head" aria-hidden="true">
-      <span>{{ t("来源", "Source", "來源") }}</span
-      ><span>{{ t("状态", "Status", "狀態") }}</span
+      <span>{{ t("来源", "Source", "來源") }}</span><span>{{
+        t("状态", "Status", "狀態")
+      }}</span
       ><span>{{ t("进度 / 大小", "Progress / size", "進度 / 大小") }}</span
       ><span class="task-rate">{{ t("速度", "Speed", "速度") }}</span
       ><span></span>
@@ -153,11 +156,15 @@ async function act(op: string, id = "") {
     >
       <summary class="task-summary">
         <div>
-          <strong>{{ j.source.peer }}</strong
-          ><small>#{{ j.source.first }} · {{ j.backend }}</small
-          ><small v-if="j.error" class="problem">{{ text(j.error) }}</small>
+          <strong>{{ j.source.peer }}</strong><small
+            >#{{ j.source.first }} · {{ j.backend }}</small
+          ><small
+            v-if="j.error"
+            :class="{ problem: !isArchiveWait(j.error) }"
+            >{{ taskErrorText(j.error) }}</small
+          >
         </div>
-        <StatusBadge :state="j.state">{{ text(j.state) }}</StatusBadge>
+        <StatusBadge :state="j.state" :task-error="j.error" />
         <div class="task-progress">
           <small>{{ bytes(j.bytes) }} / {{ bytes(j.total) }}</small
           ><ProgressBar
@@ -174,11 +181,12 @@ async function act(op: string, id = "") {
           >{{ j.id }} · ID {{ j.user }} · {{ text("retry") }} ×
           {{ j.attempts }}</small
         >
-        <p v-if="j.error" role="alert">{{ text(j.error) }}</p>
+        <p v-if="j.error" :role="isArchiveWait(j.error) ? undefined : 'alert'">
+          {{ taskErrorText(j.error) }}
+        </p>
         <div v-for="f in details[j.id]?.files" :key="f.name" class="data-row">
           <div>
-            <strong>{{ f.name }}</strong
-            ><small>{{ bytes(f.size) }}</small>
+            <strong>{{ f.name }}</strong><small>{{ bytes(f.size) }}</small>
           </div>
           <StatusBadge :state="f.archived ? 'COMPLETED' : 'STAGED'">{{
             f.cleaned

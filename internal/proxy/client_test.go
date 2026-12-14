@@ -272,10 +272,11 @@ func (f *fakeServer) handleSelect(w http.ResponseWriter, r *http.Request) {
 func (f *fakeServer) handleCreateSubscription(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	var payload struct {
-		Remarks string `json:"remarks"`
-		URL     string `json:"url"`
-		Enabled bool   `json:"enabled"`
-		Type    string `json:"type"`
+		Remarks            string `json:"remarks"`
+		URL                string `json:"url"`
+		Enabled            bool   `json:"enabled"`
+		Type               string `json:"type"`
+		AutoUpdateInterval int    `json:"autoUpdateInterval"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
 		f.writeEnvelope(w, http.StatusBadRequest, false, "json_invalid", "errors.invalidInput", nil)
@@ -286,11 +287,12 @@ func (f *fakeServer) handleCreateSubscription(w http.ResponseWriter, r *http.Req
 	f.createCalls++
 	f.lastCreateBody = string(body)
 	item := subscriptionView{
-		ID:      "sub-" + strconv.Itoa(f.createCalls),
-		Remarks: payload.Remarks,
-		URL:     payload.URL,
-		Enabled: payload.Enabled,
-		Type:    payload.Type,
+		ID:                 "sub-" + strconv.Itoa(f.createCalls),
+		Remarks:            payload.Remarks,
+		URL:                payload.URL,
+		Enabled:            payload.Enabled,
+		Type:               payload.Type,
+		AutoUpdateInterval: payload.AutoUpdateInterval,
 	}
 	f.subscriptions = append(f.subscriptions, item)
 	f.mu.Unlock()
@@ -303,10 +305,11 @@ func (f *fakeServer) handleUpdateSubscription(w http.ResponseWriter, r *http.Req
 
 	body, _ := io.ReadAll(r.Body)
 	var payload struct {
-		Remarks string `json:"remarks"`
-		URL     string `json:"url"`
-		Enabled bool   `json:"enabled"`
-		Type    string `json:"type"`
+		Remarks            string `json:"remarks"`
+		URL                string `json:"url"`
+		Enabled            bool   `json:"enabled"`
+		Type               string `json:"type"`
+		AutoUpdateInterval int    `json:"autoUpdateInterval"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
 		f.writeEnvelope(w, http.StatusBadRequest, false, "json_invalid", "errors.invalidInput", nil)
@@ -325,6 +328,7 @@ func (f *fakeServer) handleUpdateSubscription(w http.ResponseWriter, r *http.Req
 			f.subscriptions[i].URL = payload.URL
 			f.subscriptions[i].Enabled = payload.Enabled
 			f.subscriptions[i].Type = payload.Type
+			f.subscriptions[i].AutoUpdateInterval = payload.AutoUpdateInterval
 			updated = f.subscriptions[i]
 			found = true
 			break
@@ -622,6 +626,9 @@ func TestSubscribeCreatesSubscriptionAndWaitsForNodes(t *testing.T) {
 	if subscriptions[0].URL != subscriptionURL {
 		t.Fatalf("stored URL = %q, want %q", subscriptions[0].URL, subscriptionURL)
 	}
+	if subscriptions[0].AutoUpdateInterval != 1440 {
+		t.Fatal("missing daily interval", subscriptions[0].AutoUpdateInterval)
+	}
 	if subscriptions[0].Type != "subscription" || !subscriptions[0].Enabled {
 		t.Fatalf("stored subscription type/enabled = %q/%v", subscriptions[0].Type, subscriptions[0].Enabled)
 	}
@@ -685,13 +692,14 @@ func TestSubscribeReusesExistingSubscription(t *testing.T) {
 		t.Fatalf("update method = %s, want PUT", updateMethod)
 	}
 	var payload struct {
-		Enabled bool   `json:"enabled"`
-		Type    string `json:"type"`
+		Enabled            bool   `json:"enabled"`
+		Type               string `json:"type"`
+		AutoUpdateInterval int    `json:"autoUpdateInterval"`
 	}
 	if err := json.Unmarshal([]byte(updateBody), &payload); err != nil {
 		t.Fatalf("invalid update payload: %v", err)
 	}
-	if !payload.Enabled || payload.Type != "subscription" {
+	if !payload.Enabled || payload.Type != "subscription" || payload.AutoUpdateInterval != 1440 {
 		t.Fatalf("update payload enabled/type = %v/%q", payload.Enabled, payload.Type)
 	}
 }
@@ -776,5 +784,54 @@ func TestContextCancellation(t *testing.T) {
 	}
 	if err := client.Subscribe(ctx, "https://provider.example/sub"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Subscribe(canceled) error = %v, want context.Canceled", err)
+	}
+}
+
+func TestEnsureSubscriptionSchedulePreservesExistingSubscriptions(t *testing.T) {
+	f := newFakeServer(t)
+	f.subscriptions = []subscriptionView{
+		{ID: "old", Remarks: "Existing", URL: "https://example.test/sub?token=secret", Enabled: true, Type: "subscription"},
+		{ID: "disabled", Remarks: "Disabled", URL: "https://example.test/disabled", Type: "subscription"},
+		{ID: "group", Remarks: "Manual nodes", Enabled: true, Type: "group"},
+		{ID: "daily", Remarks: "Daily", URL: "https://example.test/daily", Enabled: true, Type: "subscription", AutoUpdateInterval: 1440},
+	}
+	client := newTestClient(t, f)
+	for range 2 {
+		if err := client.EnsureSubscriptionSchedule(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Recreating the client also must not rewrite persisted daily schedules.
+	if err := newTestClient(t, f).EnsureSubscriptionSchedule(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.putCalls != 1 || f.createCalls != 0 || f.updateCalls != 0 {
+		t.Fatal(f.putCalls, f.createCalls, f.updateCalls)
+	}
+	if f.subscriptions[0].AutoUpdateInterval != 1440 || f.subscriptions[0].URL != "https://example.test/sub?token=secret" || f.subscriptions[1].AutoUpdateInterval != 0 || f.subscriptions[2].AutoUpdateInterval != 0 {
+		t.Fatal("subscription schedule changed incorrectly")
+	}
+}
+
+func TestRefreshSubscriptionsUsesSavedURLs(t *testing.T) {
+	f := newFakeServer(t)
+	f.subscriptions = []subscriptionView{
+		{ID: "old", Remarks: "Existing", URL: "https://example.test/sub?token=secret", Enabled: true, Type: "subscription"},
+		{ID: "disabled", Remarks: "Disabled", URL: "https://example.test/disabled", Type: "subscription"},
+		{ID: "group", Remarks: "Manual nodes", Enabled: true, Type: "group"},
+	}
+	client := newTestClient(t, f)
+	previousInterval := pollingInterval
+	pollingInterval = 5 * time.Millisecond
+	t.Cleanup(func() { pollingInterval = previousInterval })
+	if err := client.RefreshSubscriptions(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.createCalls != 0 || f.putCalls != 1 || f.updateCalls != 1 || f.subscriptions[0].AutoUpdateInterval != 1440 {
+		t.Fatal(f.createCalls, f.putCalls, f.updateCalls)
 	}
 }

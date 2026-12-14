@@ -91,6 +91,9 @@ func TestIntegrationRealV2rayN(t *testing.T) {
 	var subscriptionID string
 	for _, item := range subscriptions {
 		if item.URL == subscription.URL+"/nodes" {
+			if item.AutoUpdateInterval != 1440 {
+				t.Fatalf("daily interval not persisted: %d", item.AutoUpdateInterval)
+			}
 			subscriptionID = item.ID
 			break
 		}

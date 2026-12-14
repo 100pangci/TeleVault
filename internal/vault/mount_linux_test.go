@@ -124,7 +124,7 @@ func TestRealMountConfirmation(t *testing.T) {
 	must(t, q.stage(j, files))
 	j, e = q.claim(true)
 	must(t, e)
-	if !errors.Is(s.archive(ctx, j), errStorage) || sent.Load() != 1 {
+	if !errors.Is(s.archive(ctx, j), errAwaitingConfirmation) || sent.Load() != 1 {
 		t.Fatalf("expected one prompt, got %d", sent.Load())
 	}
 	if _, e = os.Stat(filepath.Join(target.Path, j.ID)); !os.IsNotExist(e) {
@@ -132,9 +132,28 @@ func TestRealMountConfirmation(t *testing.T) {
 	}
 	c, e := s.request(j.Backend)
 	must(t, e)
-	must(t, s.decide(ctx, "storage_confirm", c.ID))
+	must(t, s.decide(ctx, "storage_decline", c.ID))
+	for range 2 {
+		if !errors.Is(s.archive(ctx, j), errArchiveDeclined) || sent.Load() != 1 {
+			t.Fatal("decline not respected")
+		}
+	}
+	if _, e = os.Stat(filepath.Join(target.Path, j.ID)); !os.IsNotExist(e) {
+		t.Fatal("wrote after decline")
+	}
 	s.cleanArchivePrompts(ctx, "")
 	if deleted.Load() != 1 {
+		t.Fatal("declined prompt not removed")
+	}
+	must(t, s.decide(ctx, "storage_retry", c.ID))
+	if !errors.Is(s.archive(ctx, j), errAwaitingConfirmation) || sent.Load() != 2 {
+		t.Fatal("retry did not request confirmation")
+	}
+	c, e = s.request(j.Backend)
+	must(t, e)
+	must(t, s.decide(ctx, "storage_confirm", c.ID))
+	s.cleanArchivePrompts(ctx, "")
+	if deleted.Load() != 2 {
 		t.Fatal("approved prompt not removed")
 	}
 	must(t, s.archive(ctx, j))
@@ -144,9 +163,14 @@ func TestRealMountConfirmation(t *testing.T) {
 		if string(got) != f.Name {
 			t.Fatal("archive content mismatch")
 		}
+		var receipt string
+		must(t, q.QueryRow(`SELECT receipt FROM files WHERE job=? AND name=?`, j.ID, f.Name).Scan(&receipt))
+		if !storage.MatchesReceipt(receipt, storage.Request{Task: j.ID, Backend: j.Backend, Name: f.Name, Size: f.Size, SHA256: f.SHA}) {
+			t.Fatal("receipt mismatch")
+		}
 		must(t, s.cleanup())
 	}
-	if _, e = os.Stat(dir); !os.IsNotExist(e) || sent.Load() != 1 {
+	if _, e = os.Stat(dir); !os.IsNotExist(e) || sent.Load() != 2 {
 		t.Fatal("cleanup or grant consumption failed")
 	}
 }

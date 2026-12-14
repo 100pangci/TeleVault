@@ -27,6 +27,7 @@ func (m *management) observeStorage() {
 
 type archiveFile struct {
 	Target, Name, State string
+	Error               ErrorCode `json:",omitempty"`
 	Size, Updated       int64
 }
 type storageReport struct {
@@ -66,14 +67,14 @@ func (s *service) storageView() (storageReport, error) {
 		c.Path, c.Count, c.Bytes, c.Free = t.Path, len(b), b.size(), st.Free
 		v.Requests = append(v.Requests, c)
 	}
-	rows, e := s.q.Query(`SELECT backend,name,size,CASE WHEN receipt IS NOT NULL THEN 'COMPLETED' ELSE state END,updated FROM files JOIN jobs ON job=jobs.id WHERE state IN ('STAGED','WAITING_FOR_VOLUME','ARCHIVING','COMPLETED') ORDER BY receipt IS NOT NULL,updated DESC,job,name LIMIT 500`)
+	rows, e := s.q.Query(`SELECT backend,name,size,CASE WHEN receipt IS NOT NULL THEN 'COMPLETED' ELSE state END,CASE WHEN receipt IS NOT NULL THEN '' ELSE error END,updated FROM files JOIN jobs ON job=jobs.id WHERE state IN ('STAGED','WAITING_FOR_VOLUME','ARCHIVING','COMPLETED') ORDER BY receipt IS NOT NULL,updated DESC,job,name LIMIT 500`)
 	if e != nil {
 		return v, e
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var f archiveFile
-		if e = rows.Scan(&f.Target, &f.Name, &f.Size, &f.State, &f.Updated); e != nil {
+		if e = rows.Scan(&f.Target, &f.Name, &f.Size, &f.State, &f.Error, &f.Updated); e != nil {
 			return v, e
 		}
 		v.Files = append(v.Files, f)

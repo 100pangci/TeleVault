@@ -84,7 +84,8 @@ type Client struct {
 	mu    sync.Mutex
 	token string
 
-	subscribeMu sync.Mutex
+	subscribeMu        sync.Mutex
+	scheduleConfigured bool // guarded by subscribeMu
 }
 
 // New creates a client for baseURL using the contents of a credential file.
@@ -269,7 +270,7 @@ func (c *Client) Subscribe(ctx context.Context, url string) error {
 		if remarks == "" {
 			remarks = subscriptionRemarks(parsed)
 		}
-		if err := c.updateSubscription(ctx, subscriptionID, remarks, trimmedURL); err != nil {
+		if err := c.updateSubscription(ctx, *existing, remarks, trimmedURL); err != nil {
 			return err
 		}
 	} else {
@@ -279,6 +280,10 @@ func (c *Client) Subscribe(ctx context.Context, url string) error {
 		}
 	}
 
+	return c.refreshSubscription(ctx, subscriptionID)
+}
+
+func (c *Client) refreshSubscription(ctx context.Context, subscriptionID string) error {
 	deadline := time.Now().Add(updateTimeout)
 	if contextDeadline, ok := ctx.Deadline(); ok && contextDeadline.Before(deadline) {
 		deadline = contextDeadline
@@ -327,13 +332,20 @@ func subscriptionRemarks(parsed *url.URL) string {
 	return "subscription"
 }
 
+// v2rayN WebAPI intervals are measured in minutes. The native scheduler
+// persists the interval and update timestamp in its own subscription database.
+const subscriptionInterval = 24 * 60
+
 type subscriptionView struct {
-	ID         string `json:"id"`
-	Remarks    string `json:"remarks"`
-	URL        string `json:"url"`
-	Enabled    bool   `json:"enabled"`
-	Type       string `json:"type"`
-	UpdateTime int64  `json:"updateTime"`
+	ID                 string  `json:"id"`
+	Remarks            string  `json:"remarks"`
+	URL                string  `json:"url"`
+	Enabled            bool    `json:"enabled"`
+	Type               string  `json:"type"`
+	UpdateTime         int64   `json:"updateTime"`
+	AutoUpdateInterval int     `json:"autoUpdateInterval"`
+	PreSocksPort       *int    `json:"preSocksPort"`
+	CustomCoreType     *string `json:"customCoreType"`
 }
 
 func (c *Client) listSubscriptions(ctx context.Context) ([]subscriptionView, error) {
@@ -353,23 +365,11 @@ func (c *Client) listSubscriptions(ctx context.Context) ([]subscriptionView, err
 }
 
 func (c *Client) createSubscription(ctx context.Context, remarks, subscriptionURL string) (string, error) {
-	payload := struct {
-		Remarks string `json:"remarks"`
-		URL     string `json:"url"`
-		Enabled bool   `json:"enabled"`
-		Type    string `json:"type"`
-	}{
-		Remarks: remarks,
-		URL:     subscriptionURL,
-		Enabled: true,
-		Type:    "subscription",
-	}
-
+	payload := subscriptionView{Remarks: remarks, URL: subscriptionURL, Enabled: true, Type: "subscription", AutoUpdateInterval: subscriptionInterval}
 	data, err := c.doJSON(ctx, http.MethodPost, "/api/subscriptions", nil, payload, true)
 	if err != nil {
 		return "", err
 	}
-
 	var created subscriptionView
 	if err := json.Unmarshal(data, &created); err != nil {
 		return "", fmt.Errorf("proxy: invalid subscription creation response: %w", err)
@@ -380,22 +380,71 @@ func (c *Client) createSubscription(ctx context.Context, remarks, subscriptionUR
 	return created.ID, nil
 }
 
-func (c *Client) updateSubscription(ctx context.Context, id, remarks, subscriptionURL string) error {
-	payload := struct {
-		Remarks string `json:"remarks"`
-		URL     string `json:"url"`
-		Enabled bool   `json:"enabled"`
-		Type    string `json:"type"`
-	}{
-		Remarks: remarks,
-		URL:     subscriptionURL,
-		Enabled: true,
-		Type:    "subscription",
-	}
-
-	path := "/api/subscriptions/" + url.PathEscape(id)
-	_, err := c.doJSON(ctx, http.MethodPut, path, nil, payload, true)
+func (c *Client) updateSubscription(ctx context.Context, item subscriptionView, remarks, subscriptionURL string) error {
+	// The WebAPI preserves omitted optional settings except these two fields.
+	// Keep them from the stored view; never send credentials to the WebUI.
+	item.Remarks, item.URL = remarks, subscriptionURL
+	item.Enabled, item.Type, item.AutoUpdateInterval = true, "subscription", subscriptionInterval
+	path := "/api/subscriptions/" + url.PathEscape(item.ID)
+	_, err := c.doJSON(ctx, http.MethodPut, path, nil, item, true)
 	return err
+}
+
+func enabledSubscription(item subscriptionView) bool {
+	return item.Enabled && item.Type == "subscription" && item.ID != "" && item.URL != ""
+}
+
+// EnsureSubscriptionSchedule upgrades existing enabled subscriptions, without
+// touching disabled subscriptions or manual node groups. Called once per
+// client after a successful connection; failed attempts can be retried.
+func (c *Client) EnsureSubscriptionSchedule(ctx context.Context) error {
+	c.subscribeMu.Lock()
+	defer c.subscribeMu.Unlock()
+	if c.scheduleConfigured {
+		return nil
+	}
+	items, err := c.listSubscriptions(ctx)
+	if err != nil {
+		return err
+	}
+	for _, item := range items {
+		if enabledSubscription(item) && item.AutoUpdateInterval != subscriptionInterval {
+			if err := c.updateSubscription(ctx, item, item.Remarks, item.URL); err != nil {
+				return err
+			}
+		}
+	}
+	c.scheduleConfigured = true
+	return nil
+}
+
+// RefreshSubscriptions reuses saved URLs; no credentials pass through the UI.
+func (c *Client) RefreshSubscriptions(ctx context.Context) error {
+	c.subscribeMu.Lock()
+	defer c.subscribeMu.Unlock()
+	items, err := c.listSubscriptions(ctx)
+	if err != nil {
+		return err
+	}
+	found := false
+	for _, item := range items {
+		if !enabledSubscription(item) {
+			continue
+		}
+		found = true
+		if item.AutoUpdateInterval != subscriptionInterval {
+			if err := c.updateSubscription(ctx, item, item.Remarks, item.URL); err != nil {
+				return err
+			}
+		}
+		if err := c.refreshSubscription(ctx, item.ID); err != nil {
+			return err
+		}
+	}
+	if !found {
+		return ErrNoNodes
+	}
+	return nil
 }
 
 func (c *Client) startSubscriptionUpdate(ctx context.Context, id string, deadline time.Time) error {

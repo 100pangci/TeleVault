@@ -189,6 +189,16 @@ test("authenticated proxy list strips server and subscription details", async ({
         expiresAt: new Date(Date.now() + 3600000).toISOString(),
       };
     else if (
+      req.url === "/api/status" &&
+      req.headers.authorization === "Bearer " + key
+    )
+      data = {
+        webVersion: "8.0.5",
+        coreRunning: true,
+        runningProfileId: "node-7",
+        runningProfileName: "Test node",
+      };
+    else if (
       req.url?.startsWith("/api/profiles?") &&
       req.headers.authorization === "Bearer " + key
     )
@@ -221,6 +231,19 @@ test("authenticated proxy list strips server and subscription details", async ({
     await button(page, "Load nodes").click();
     expect(await (await response).text()).not.toContain(secret);
     await expect(button(page, "Test node")).toBeVisible();
+    await expect(button(page, "Test node")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(page.locator(".node-tile[aria-pressed=true]")).toHaveCount(1);
+    await expect(
+      page.getByText(
+        "Enabled subscriptions refresh automatically every 24 hours.",
+      ),
+    ).toBeVisible();
+    await page.getByLabel("Search nodes").fill("Long node");
+    await expect(page.locator(".node-tile")).toHaveCount(1);
+    await page.getByLabel("Search nodes").clear();
     await expect(page.getByText(/^Long node /)).toBeVisible();
     await page.screenshot({
       path: test.info().outputPath("proxy-nodes.png"),

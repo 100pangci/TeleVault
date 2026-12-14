@@ -31,6 +31,7 @@ type management struct {
 	loginFlow       loginController
 	info            map[string]any
 	storageRevision uint64
+	proxyRevision   uint64
 }
 
 func Serve(ctx context.Context, path string) error {

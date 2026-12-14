@@ -168,11 +168,11 @@ func (s *service) authorize(ctx context.Context, t storage.Target, st storage.St
 	if e != nil && !errors.Is(e, sql.ErrNoRows) {
 		return e
 	}
-	if c.identity == st.Identity && c.State == "declined" {
+	if st.Identity == "" || len(b) == 0 || !enough(t, st, b.size()) {
 		return errStorage
 	}
-	if len(b) == 0 || !enough(t, st, b.size()) {
-		return errStorage
+	if c.identity == st.Identity && c.State == "declined" {
+		return errArchiveDeclined
 	}
 	hash := b.hash()
 	if c.identity != st.Identity || c.manifest != hash {
@@ -188,7 +188,7 @@ func (s *service) authorize(ctx context.Context, t storage.Target, st storage.St
 		c.Path, c.Count, c.Bytes, c.Free = t.Path, len(b), b.size(), st.Free
 		s.sendRequest(ctx, c)
 	}
-	return errStorage
+	return errAwaitingConfirmation
 }
 func (s *service) sendRequest(ctx context.Context, c confirmation) {
 	msg, yes, no := "Archive to %s?\n%d files · %s · %s free", "Write now", "Not now"

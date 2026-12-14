@@ -13,6 +13,8 @@ import {
   text,
   bytes,
   strategyLabel,
+  isArchiveWait,
+  taskErrorText,
   type Settings,
   type Snapshot,
   type LoginView,
@@ -33,6 +35,9 @@ const login = computed<LoginView>(() => props.live.Login || {});
 const tasks = computed(() => props.live.Tasks || []);
 const active = computed(() =>
   tasks.value.filter((j) => ["DOWNLOADING", "RESOLVING"].includes(j.state)),
+);
+const errors = computed(() =>
+  tasks.value.filter((v) => v.error && !isArchiveWait(v.error)),
 );
 const approvalCount = computed(
   () =>
@@ -206,9 +211,10 @@ const metrics = computed(
         />
         <article v-for="j in active" :key="j.id">
           <div class="row">
-            <strong>{{ j.source.peer }}</strong><StatusBadge :state="j.state">{{
-              text(j.state)
-            }}</StatusBadge>
+            <strong>{{ j.source.peer }}</strong><StatusBadge
+              :state="j.state"
+              :task-error="j.error"
+            />
           </div>
           <ProgressBar
             :value="j.bytes"
@@ -220,16 +226,13 @@ const metrics = computed(
       <section class="panel">
         <h2>{{ t("最近错误", "Recent errors", "最近錯誤") }}</h2>
         <EmptyState
-          v-if="!live.Error && !tasks.some((v) => v.error)"
+          v-if="!live.Error && !errors.length"
           :title="t('暂无错误记录', 'No reported errors', '暫無錯誤記錄')"
         />
         <p v-if="live.Error" class="problem">{{ text(live.Error) }}</p>
-        <article
-          v-for="j in tasks.filter((v) => v.error).slice(0, 5)"
-          :key="j.id"
-        >
+        <article v-for="j in errors.slice(0, 5)" :key="j.id">
           <strong>{{ j.source.peer }}</strong>
-          <p class="problem">{{ text(j.error) }}</p>
+          <p class="problem">{{ taskErrorText(j.error) }}</p>
         </article>
       </section>
     </div>

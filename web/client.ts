@@ -113,6 +113,7 @@ export interface StorageFile {
   Name: string;
   Size: number;
   State: string;
+  Error?: string;
   Updated: number | string;
 }
 export interface StorageView {
@@ -246,6 +247,43 @@ export const labels = () =>
   }) as Record<string, string>;
 export const text = (key?: string) => (key ? labels()[key] || key : "");
 
+// Archive decisions are task reasons, not generic action or API error keys.
+export const isArchiveWait = (code?: string) =>
+  code === "confirm" || code === "declined";
+export function taskStateText(state?: string, code?: string) {
+  if (state === "WAITING_FOR_VOLUME") {
+    if (code === "confirm")
+      return t("等待确认归档", "Awaiting archive confirmation", "等待確認歸檔");
+    if (code === "declined")
+      return t("已暂缓归档", "Archive deferred", "已暫緩歸檔");
+  }
+  return text(state);
+}
+export function taskErrorText(code?: string) {
+  switch (code) {
+    case "confirm":
+      return t(
+        "等待确认归档，文件已暂存。",
+        "Waiting for archive confirmation. Files are staged.",
+        "等待確認歸檔，檔案已暫存。",
+      );
+    case "declined":
+      return t(
+        "本次挂载已暂缓归档，可在网页重试。",
+        "Archive declined for this mount; retry from the web UI.",
+        "本次掛載已暫緩歸檔，可在網頁重試。",
+      );
+    case "storage":
+      return t(
+        "存储服务不可用，文件已暂存，等待归档。",
+        "Storage unavailable. Files are staged and waiting for archiving.",
+        "儲存服務無法使用，檔案已暫存，等待歸檔。",
+      );
+    default:
+      return text(code);
+  }
+}
+
 // Native modal dialogs keep focus and cancellation behavior consistent.
 export const confirmation = ref<{ title: string; description: string }>();
 let settleConfirmation: ((value: boolean) => void) | undefined;
@@ -294,7 +332,7 @@ export interface Snapshot {
   Free?: number;
   Bot?: string;
   Online?: boolean;
-  Proxy?: { Version: string; Node: string; Healthy: boolean };
+  Proxy?: { Version: string; Node: string; NodeID?: string; Healthy: boolean };
   TDL?: string;
   Error?: string;
   Storage?: StorageView;

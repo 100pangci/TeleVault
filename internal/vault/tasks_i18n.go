@@ -64,6 +64,8 @@ var errorKeys = map[ErrorCode]string{
 	CodeTooLarge:     "err_too_large",
 	CodeOffline:      "err_offline",
 	CodeStorage:      "err_storage",
+	CodeConfirm:      "err_confirm",
+	CodeDeclined:     "err_declined",
 	CodeDownload:     "err_download",
 	CodeRetryLimit:   "err_retry_limit",
 	CodeCleanup:      "err_cleanup",
@@ -136,6 +138,23 @@ func stateLabel(l Lang, s State) string {
 	return string(s)
 }
 
+// Waiting for an owner decision is not a storage failure.
+func isArchiveWait(code ErrorCode) bool {
+	return code == CodeConfirm || code == CodeDeclined
+}
+
+func taskStateLabel(l Lang, t Task) string {
+	if t.State == StateWaitingVolume {
+		switch t.Error {
+		case CodeConfirm:
+			return text(l, "wait_confirm")
+		case CodeDeclined:
+			return text(l, "wait_declined")
+		}
+	}
+	return stateLabel(l, t.State)
+}
+
 var messages = map[Lang]map[string]string{
 	LangEN: {
 		"help": `TeleVault · Send message links, one per line, up to 10. The owner can forward files directly.
@@ -155,6 +174,10 @@ Dates may also be YYYY-MM-DD (UTC)
 		"err_too_large":    "The file exceeds the configured size limit.",
 		"err_offline":      "Proxy or Telegram is unavailable; the task will retry later.",
 		"err_storage":      "Storage unavailable. Files are staged and waiting for archiving.",
+		"err_confirm":      "Waiting for archive confirmation. Files are staged.",
+		"err_declined":     "Archive declined for this mount; retry from the web UI.",
+		"wait_confirm":     "Awaiting archive confirmation",
+		"wait_declined":    "Archive deferred",
 		"err_download":     "Download failed; retrying automatically.",
 		"err_retry_limit":  "Too many failed attempts. The task stopped. Retry or clean staging.",
 		"err_cleanup":      "Failed to clean staging files.",
@@ -221,6 +244,10 @@ Dates may also be YYYY-MM-DD (UTC)
 		"err_too_large":    "文件超过配置的大小上限。",
 		"err_offline":      "代理或 Telegram 当前不可用，任务将稍后重试。",
 		"err_storage":      "存储服务不可用，文件已暂存，等待归档。",
+		"err_confirm":      "等待确认归档，文件已暂存。",
+		"err_declined":     "本次挂载已暂缓归档，可在网页重试。",
+		"wait_confirm":     "等待确认归档",
+		"wait_declined":    "已暂缓归档",
 		"err_download":     "下载失败，将自动重试。",
 		"err_retry_limit":  "下载失败次数过多，任务已停止。可重试或清理暂存。",
 		"err_cleanup":      "清理暂存文件时出错。",
@@ -287,6 +314,10 @@ Dates may also be YYYY-MM-DD (UTC)
 		"err_too_large":    "檔案超過設定的大小上限。",
 		"err_offline":      "代理或 Telegram 目前無法使用，任務將稍後重試。",
 		"err_storage":      "儲存服務無法使用，檔案已暫存，等待歸檔。",
+		"err_confirm":      "等待確認歸檔，檔案已暫存。",
+		"err_declined":     "本次掛載已暫緩歸檔，可在網頁重試。",
+		"wait_confirm":     "等待確認歸檔",
+		"wait_declined":    "已暫緩歸檔",
 		"err_download":     "下載失敗，將自動重試。",
 		"err_retry_limit":  "下載失敗次數過多，任務已停止。可重試或清理暫存。",
 		"err_cleanup":      "清理暫存檔案時發生錯誤。",
@@ -383,7 +414,7 @@ func brief(t Task, l Lang) string {
 	var b strings.Builder
 	b.WriteString(t.ID)
 	b.WriteString(" ")
-	b.WriteString(stateLabel(l, t.State))
+	b.WriteString(taskStateLabel(l, t))
 	if t.Percent >= 0 {
 		fmt.Fprintf(&b, " %.1f%%", t.Percent)
 	}
@@ -405,7 +436,7 @@ func describe(t Task, l Lang, detail bool) string {
 	var b strings.Builder
 	b.WriteString(t.ID)
 	b.WriteByte('\n')
-	b.WriteString(stateLabel(l, t.State))
+	b.WriteString(taskStateLabel(l, t))
 	if t.Percent >= 0 {
 		fmt.Fprintf(&b, " · %.1f%%", t.Percent)
 	}
@@ -420,7 +451,9 @@ func describe(t Task, l Lang, detail bool) string {
 			fmt.Fprintf(&b, " · %s %s", text(l, "eta"), formatDuration(t.ETA))
 		}
 	}
-	if t.Error != "" {
+	if isArchiveWait(t.Error) {
+		fmt.Fprintf(&b, "\n%s", t.Error.Message(l))
+	} else if t.Error != "" {
 		fmt.Fprintf(&b, "\n%s: %s", text(l, "error"), t.Error.Message(l))
 	}
 	if t.State == StateConfirm || detail {

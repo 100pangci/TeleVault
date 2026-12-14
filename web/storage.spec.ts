@@ -64,7 +64,7 @@ test("storage state, files and multilingual labels", async ({ page }) => {
   ).toContainText("Pending");
   for (const [name, state] of [
     ["clip.mp4", "Staged"],
-    ["photo.jpg", "Waiting for volume"],
+    ["photo.jpg", "Awaiting archive confirmation"],
     ["album.zip", "Archiving"],
     ["document.pdf", "Completed"],
   ])
@@ -165,4 +165,44 @@ test("requests can be approved, declined and retried", async ({ page }) => {
   await declined.getByRole("button", { name: "Retry" }).click();
   // Retry clears the refusal. Only the worker can issue a fresh request ID.
   await expect(declined).toHaveCount(0);
+});
+
+test("archive decisions are localized separately from genuine storage errors", async ({
+  page,
+}) => {
+  await nav(page, "Tasks");
+  const pending = page.locator(".task-entry").filter({ hasText: "photo.jpg" });
+  const declined = page
+    .locator(".task-entry")
+    .filter({ hasText: "declined-task" });
+  const offline = page
+    .locator(".task-entry")
+    .filter({ hasText: "offline-task" });
+  await expect(pending.locator(".status-badge")).toHaveText(
+    "Awaiting archive confirmation",
+  );
+  await expect(declined.locator(".status-badge")).toHaveText(
+    "Archive deferred",
+  );
+  await expect(offline.locator(".status-badge")).toHaveText(
+    "Waiting for volume",
+  );
+  await expect(offline).toContainText("Storage unavailable.");
+  await pending.locator("summary").click();
+  await expect(pending.locator(".task-detail")).toContainText(
+    "Waiting for archive confirmation. Files are staged.",
+  );
+  await expect(pending.locator(".task-detail [role=alert]")).toHaveCount(0);
+  await page.getByLabel("Language").selectOption("zh-CN");
+  await expect(pending.locator(".status-badge").first()).toHaveText(
+    "等待确认归档",
+  );
+  await expect(declined).toContainText("本次挂载已暂缓归档");
+  await expect(offline).toContainText("存储服务不可用");
+  await page.getByLabel("Language").selectOption("zh-TW");
+  await expect(pending.locator(".status-badge").first()).toHaveText(
+    "等待確認歸檔",
+  );
+  await expect(declined).toContainText("本次掛載已暫緩歸檔");
+  await expect(offline).toContainText("儲存服務無法使用");
 });

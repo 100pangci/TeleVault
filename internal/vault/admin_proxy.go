@@ -8,8 +8,8 @@ import (
 )
 
 type proxySummary struct {
-	Version, Node string
-	Healthy       bool
+	Version, Node, NodeID string
+	Healthy               bool
 }
 
 func (s *service) proxySummary(ctx context.Context) proxySummary {
@@ -20,13 +20,14 @@ func (s *service) proxySummary(ctx context.Context) proxySummary {
 	if status.WebVersion == "" {
 		status.WebVersion, _ = s.api.Version(ctx)
 	}
-	return proxySummary{Version: status.WebVersion, Node: status.RunningProfileName, Healthy: s.health(ctx) == nil}
+	return proxySummary{Version: status.WebVersion, Node: status.RunningProfileName, NodeID: status.RunningProfileID, Healthy: s.health(ctx) == nil}
 }
 func (m *management) proxyCheck(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	v := m.s.proxySummary(ctx)
 	m.info["Proxy"] = v
+	m.proxyRevision++
 	if !v.Healthy {
 		return errors.New("proxy")
 	}
@@ -50,17 +51,38 @@ func (m *management) proxyAction(ctx context.Context, op string, in input) (any,
 		for _, p := range profiles {
 			nodes = append(nodes, node{p.IndexID, p.Remarks})
 		}
+		// Refresh the actual running ID when the node list is loaded. A
+		// duplicate display name must never be treated as a selection.
+		if status, err := s.api.Status(ctx); err == nil {
+			old, _ := m.info["Proxy"].(proxySummary)
+			m.info["Proxy"] = proxySummary{Version: status.WebVersion, Node: status.RunningProfileName, NodeID: status.RunningProfileID, Healthy: status.CoreRunning && old.NodeID == status.RunningProfileID && old.Healthy}
+			m.proxyRevision++
+		}
 		return nodes, nil
-	case "switch", "subscribe":
+	case "switch", "subscribe", "refresh":
 		if m.loginFlow.active() {
 			return nil, invalid
 		}
+		m.proxyRevision++
+		delete(m.info, "Proxy") // a failed mutation must not leave a stale active node
 		if m.state.Enabled {
 			m.stop()
-			defer m.rebuild()
+			defer func() {
+				summary, ok := m.info["Proxy"]
+				m.rebuild()
+				if ok {
+					m.info["Proxy"] = summary
+				}
+			}()
 		}
-		if op == "subscribe" {
-			if e := s.api.Subscribe(ctx, in.Value); e != nil {
+		if op == "subscribe" || op == "refresh" {
+			var e error
+			if op == "subscribe" {
+				e = s.api.Subscribe(ctx, in.Value)
+			} else {
+				e = s.api.RefreshSubscriptions(ctx)
+			}
+			if e != nil {
 				return nil, e
 			}
 			_ = m.proxyCheck(ctx) // A first subscription can precede node selection.
@@ -82,19 +104,32 @@ func (m *management) observe() {
 	for m.ctx.Err() == nil {
 		m.mu.Lock()
 		s := m.s
+		revision := m.proxyRevision
 		key, _ := m.secrets(m.state.Current)
 		m.mu.Unlock()
 		ctx, cancel := context.WithTimeout(m.ctx, 18*time.Second)
 		v, _ := s.Version(ctx)
 		var summary proxySummary
 		if key != "" {
+			// Configure legacy subscriptions only while this is still the active
+			// management client, serialized with manual proxy mutations.
+			if m.mu.TryLock() {
+				if s == m.s && !m.loginFlow.active() {
+					scheduleCtx, scheduleCancel := context.WithTimeout(m.ctx, 5*time.Second)
+					_ = s.api.EnsureSubscriptionSchedule(scheduleCtx)
+					scheduleCancel()
+				}
+				m.mu.Unlock()
+			}
 			summary = s.proxySummary(ctx)
 		}
 		cancel()
 		m.mu.Lock()
 		if s == m.s {
 			m.info["TDL"] = v
-			m.info["Proxy"] = summary
+			if revision == m.proxyRevision {
+				m.info["Proxy"] = summary
+			}
 		}
 		m.mu.Unlock()
 		wait(m.ctx, 15*time.Second)

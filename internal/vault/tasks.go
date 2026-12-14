@@ -88,6 +88,8 @@ const (
 	CodeTooLarge     ErrorCode = "too_large"
 	CodeOffline      ErrorCode = "offline"
 	CodeStorage      ErrorCode = "storage"
+	CodeConfirm      ErrorCode = "confirm"
+	CodeDeclined     ErrorCode = "declined"
 	CodeDownload     ErrorCode = "download"
 	CodeRetryLimit   ErrorCode = "retry_limit"
 	CodeCleanup      ErrorCode = "cleanup"
@@ -161,12 +163,14 @@ var (
 )
 
 var (
-	errTooLarge     = errors.New("file exceeds configured limit")
-	errStorage      = errors.New("storage unavailable")
-	errForward      = errors.New("forwarded message could not be correlated")
-	errUnauthorized = errors.New("not allowed")
-	errConflict     = errors.New("state conflict")
-	errStateChanged = errors.New("task state changed")
+	errTooLarge             = errors.New("file exceeds configured limit")
+	errStorage              = errors.New("storage unavailable")
+	errAwaitingConfirmation = errors.New("awaiting archive confirmation")
+	errArchiveDeclined      = errors.New("archive declined for this mount")
+	errForward              = errors.New("forwarded message could not be correlated")
+	errUnauthorized         = errors.New("not allowed")
+	errConflict             = errors.New("state conflict")
+	errStateChanged         = errors.New("task state changed")
 )
 
 type codedError struct {
@@ -206,6 +210,10 @@ func ErrorCodeOf(err error) ErrorCode {
 		return CodeCapacity
 	case errors.Is(err, errTooLarge):
 		return CodeTooLarge
+	case errors.Is(err, errAwaitingConfirmation):
+		return CodeConfirm
+	case errors.Is(err, errArchiveDeclined):
+		return CodeDeclined
 	case errors.Is(err, errStorage):
 		return CodeStorage
 	case errors.Is(err, errForward):

@@ -53,21 +53,21 @@ func TestArchiveConfirmationCycle(t *testing.T) {
 	must(t, s.q.stage(j, []file{{Name: "a", SHA: strings.Repeat("a", 64), Size: 10}, {Name: "b", SHA: strings.Repeat("b", 64), Size: 5}}))
 	b, e := s.pending("media")
 	must(t, e)
-	attempt := func(want int32) {
+	attempt := func(want int32, wantErr error) {
 		t.Helper()
-		if !errors.Is(s.commitFile(ctx, b[0]), errStorage) {
-			t.Fatal("unapproved write")
+		if e := s.commitFile(ctx, b[0]); !errors.Is(e, wantErr) {
+			t.Fatalf("archive result = %v, want %v", e, wantErr)
 		}
 		if calls.Load() != want {
 			t.Fatalf("got %d prompts, want %d", calls.Load(), want)
 		}
 	}
-	attempt(0)
+	attempt(0, errStorage)
 	st = storage.Status{Ready: true, Identity: "cycle1", Free: 34}
-	attempt(0)
+	attempt(0, errStorage)
 	st.Free = 35
-	attempt(1)
-	attempt(1)
+	attempt(1, errAwaitingConfirmation)
+	attempt(1, errAwaitingConfirmation)
 	v, e := s.storageView()
 	must(t, e)
 	if len(v.Requests) != 1 || v.Requests[0].Count != 2 || v.Requests[0].Bytes != 15 {
@@ -76,24 +76,24 @@ func TestArchiveConfirmationCycle(t *testing.T) {
 	id := v.Requests[0].ID
 	must(t, s.q.Close())
 	s = openService()
-	attempt(1)
+	attempt(1, errAwaitingConfirmation)
 	must(t, s.decide(ctx, "storage_decline", id))
-	attempt(1)
+	attempt(1, errArchiveDeclined)
 	if s.decide(ctx, "storage_confirm", id) == nil {
 		t.Fatal("decline replayed")
 	}
 	must(t, s.q.Close())
 	s = openService()
-	attempt(1)
+	attempt(1, errArchiveDeclined)
 	must(t, s.decide(ctx, "storage_retry", id))
-	attempt(2)
+	attempt(2, errAwaitingConfirmation)
 	c, e := s.request("media")
 	must(t, e)
 	st.Identity = "cycle2"
 	if s.decide(ctx, "storage_confirm", c.ID) == nil {
 		t.Fatal("stale mount approved")
 	}
-	attempt(3)
+	attempt(3, errAwaitingConfirmation)
 	c, e = s.request("media")
 	must(t, e)
 	st.Free = 34
@@ -101,7 +101,7 @@ func TestArchiveConfirmationCycle(t *testing.T) {
 		t.Fatal("insufficient space approved")
 	}
 	st.Free = 35
-	attempt(4)
+	attempt(4, errAwaitingConfirmation)
 	c, e = s.request("media")
 	must(t, e)
 	_, e = s.q.Exec(`UPDATE files SET sha=? WHERE name='b'`, strings.Repeat("c", 64))
@@ -109,7 +109,7 @@ func TestArchiveConfirmationCycle(t *testing.T) {
 	if s.decide(ctx, "storage_confirm", c.ID) == nil {
 		t.Fatal("changed manifest approved")
 	}
-	attempt(5)
+	attempt(5, errAwaitingConfirmation)
 	c, e = s.request("media")
 	must(t, e)
 	must(t, s.decide(ctx, "storage_confirm", c.ID))
@@ -119,14 +119,14 @@ func TestArchiveConfirmationCycle(t *testing.T) {
 	// Even if an older kernel recycles the mount ID, observing the gap must
 	// permanently invalidate the previous approval.
 	st.Ready, st.Identity = false, "underlying"
-	attempt(5)
+	attempt(5, errStorage)
 	st.Ready, st.Identity = true, "cycle2"
-	attempt(6)
+	attempt(6, errAwaitingConfirmation)
 	c, e = s.request("media")
 	must(t, e)
 	must(t, s.decide(ctx, "storage_decline", c.ID))
 	st.Identity = "cycle4"
-	attempt(7)
+	attempt(7, errAwaitingConfirmation)
 	target.MinFree++
 	must(t, s.saveTargets([]storage.Target{target}))
 	if _, e = s.request("media"); !errors.Is(e, sql.ErrNoRows) {
@@ -172,6 +172,88 @@ func TestArchiveMigrationRequiresExplicitTarget(t *testing.T) {
 	for _, path := range []string{"/data", "/archive/../data", "/archive2"} {
 		if s.saveTargets([]storage.Target{{Name: "media", Path: path, Strategy: "direct"}}) == nil {
 			t.Fatal(path)
+		}
+	}
+}
+
+func TestArchiveWorkerWaitReasons(t *testing.T) {
+	s, _, q, rec := newBotService(t)
+	target, st, b := archivePromptFixture(t, s)
+	id := b[0].Task
+	// Stale storage error from an older release must repair itself on retry.
+	_, e := q.Exec(`UPDATE jobs SET state='WAITING_FOR_VOLUME',error='storage',due=0,msg=42 WHERE id=?`, id)
+	must(t, e)
+	attempt := func(want ErrorCode) {
+		t.Helper()
+		_, e := q.Exec(`UPDATE jobs SET due=0 WHERE id=?`, id)
+		must(t, e)
+		j, e := q.claim(true)
+		must(t, e)
+		s.archiveJob(t.Context(), j)
+		var state State
+		var code ErrorCode
+		var remaining, uncommitted int
+		must(t, q.QueryRow(`SELECT state,error,due-unixepoch() FROM jobs WHERE id=?`, id).Scan(&state, &code, &remaining))
+		must(t, q.QueryRow(`SELECT count(*) FROM files WHERE job=? AND receipt IS NULL`, id).Scan(&uncommitted))
+		if state != StateWaitingVolume || code != want || remaining < 8 || remaining > 10 || uncommitted != 1 {
+			t.Fatalf("state=%s code=%s retry=%d uncommitted=%d, want %s", state, code, remaining, uncommitted, want)
+		}
+	}
+	attempt(CodeConfirm)
+	if got := rec.lastEdited(); !strings.Contains(got, CodeConfirm.Message(LangEN)) || strings.Contains(got, CodeStorage.Message(LangEN)) {
+		t.Fatal(got)
+	}
+	c, e := s.request(target.Name)
+	must(t, e)
+	if c.State != "pending" || !c.notified {
+		t.Fatal(c)
+	}
+	attempt(CodeConfirm)
+	again, e := s.request(target.Name)
+	must(t, e)
+	if again != c {
+		t.Fatalf("repeated request: %+v", again)
+	}
+	must(t, s.decide(t.Context(), "storage_decline", c.ID))
+	attempt(CodeDeclined)
+	if got := rec.lastEdited(); !strings.Contains(got, CodeDeclined.Message(LangEN)) {
+		t.Fatal(got)
+	}
+	attempt(CodeDeclined)
+	after, e := s.request(target.Name)
+	must(t, e)
+	if after.ID != c.ID || after.State != "declined" || !after.notified {
+		t.Fatal(after)
+	}
+	st.Ready = false
+	attempt(CodeStorage)
+	if got := rec.lastEdited(); !strings.Contains(got, CodeStorage.Message(LangEN)) {
+		t.Fatal(got)
+	}
+	if len(rec.sent) != 1 {
+		t.Fatalf("duplicate prompt: %d", len(rec.sent))
+	}
+}
+
+func TestArchiveWaitTaskCards(t *testing.T) {
+	for _, l := range []Lang{LangHans, LangHant, LangEN} {
+		for _, code := range []ErrorCode{CodeConfirm, CodeDeclined, CodeStorage} {
+			task := Task{ID: "archive-task", State: StateWaitingVolume, Error: code, Percent: -1}
+			msg := code.Message(l)
+			if msg == "" || msg == errorKeys[code] || msg == CodeInternal.Message(l) {
+				t.Fatalf("%s/%s missing translation", l, code)
+			}
+			for _, card := range []string{brief(task, l), describe(task, l, false), describe(task, l, true)} {
+				if !strings.Contains(card, msg) || !strings.Contains(card, taskStateLabel(l, task)) {
+					t.Fatal(card)
+				}
+				if isArchiveWait(code) && (strings.Contains(card, CodeStorage.Message(l)) || strings.Contains(card, stateLabel(l, StateWaitingVolume))) {
+					t.Fatal(card)
+				}
+			}
+			if isArchiveWait(code) && strings.Contains(describe(task, l, false), text(l, "error")+":") {
+				t.Fatal("decision presented as error")
+			}
 		}
 	}
 }

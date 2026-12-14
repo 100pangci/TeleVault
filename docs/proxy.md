@@ -51,8 +51,8 @@
 
 1. `GET /api/subscriptions`，按**完整 URL 精确匹配**复用已有订阅。
 2. 不存在则 `POST /api/subscriptions`，body 含
-   `remarks`、`url`、`enabled:true`、`type:"subscription"`；上游生成 ID。
-   存在则 `PUT /api/subscriptions/{id}`，同样显式标记为 subscription 并启用。
+   `remarks`、`url`、`enabled:true`、`type:"subscription"`、`autoUpdateInterval:1440`；上游生成 ID。
+   存在则 `PUT /api/subscriptions/{id}`，同样显式标记为 subscription 并启用每天更新。
    `remarks` 只取 URL 的 host，避免把订阅链接中的访问令牌写入 v2rayN 数据。
 3. `POST /api/subscriptions/{id}/update?useProxy=false`，上游返回 HTTP 202，
    后台执行下载/解析。
@@ -67,6 +67,8 @@
   若已有旧节点但本次远端刷新失败，旧节点仍会让校验通过；需要严格“本次一定成功”
   时应结合 SSE `subscription-progress` 或日志，本客户端未使用 SSE。
 - `Subscribe` 会启用被复用的订阅（`enabled:true`），这是有意行为。
+- 自动更新使用 v2rayN WebAPI 原生调度器（`V2rayRuntime.Scheduling.cs`）。周期为 1440 分钟，更新时间和周期保存在 v2rayN 自身数据中，容器重启不重置。TeleVault 不另存订阅 URL，也不新增数据库表。连接已有实例时自动为已启用的订阅补齐该周期，不启用已停用的订阅、不修改普通节点分组。
+- 网页可使用“立即更新订阅”刷新已保存的订阅，无需再次输入链接。节点卡片以正在运行的 profile ID 标记当前节点，而非通过名称猜测；更新订阅不等于选择新节点。
 - `Subscribe` 在调用方 context 无更早 deadline 时最多等待 5 分钟。
 - 失败不会自动删除新订阅或回滚已有订阅；重试是幂等的（URL 匹配后复用）。
 
@@ -197,7 +199,7 @@ docker compose -f deploy/compose/compose.yaml logs -f v2rayn
 
 ## 5. 主程序职责
 
-本包为代理数据面提供强制 SOCKS5 拨号与 Telegram 连通检查；主程序仍负责选择节点、在健康检查失败时暂停/恢复下载、订阅定时刷新和重试策略。
+本包为代理数据面提供强制 SOCKS5 拨号与 Telegram 连通检查；主程序仍负责选择节点、在健康检查失败时暂停/恢复下载、订阅导入与手动刷新；定时刷新由 v2rayN WebAPI 原生调度器完成。
 
 推荐主程序流程：
 

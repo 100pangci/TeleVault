@@ -106,11 +106,20 @@ func TestBrowserStorageServer(t *testing.T) {
 	for _, item := range []struct{ name, target, state string }{{"clip.mp4", "media", "STAGED"}, {"photo.jpg", "media", "WAITING_FOR_VOLUME"}, {"album.zip", "bulk", "ARCHIVING"}, {"document.pdf", "bulk", "COMPLETED"}, {strings.Repeat("long-file-", 20) + ".mkv", "bulk", "COMPLETED"}} {
 		j, e := s.q.add(9, item.target, Source{Peer: item.name}, false)
 		must(t, e)
-		_, e = s.q.Exec(`UPDATE jobs SET state=? WHERE id=?`, item.state, j.ID)
+		_, e = s.q.Exec(`UPDATE jobs SET state=?,error=? WHERE id=?`, item.state, map[string]string{"photo.jpg": "confirm"}[item.name], j.ID)
 		must(t, e)
 		_, e = s.q.Exec(`INSERT INTO files(job,name,sha,size,receipt) VALUES(?,?,?,1048576,NULLIF(?,''))`, j.ID, item.name, strings.Repeat("a", 64), map[string]string{"COMPLETED": "done"}[item.state])
 		must(t, e)
 	}
+	// Additional task cards exercise the legacy state with each reason. No file
+	// rows here, so the existing archive request manifests are unmodified.
+	for _, item := range []struct{ peer, target, reason string }{{"declined-task", "bulk", "declined"}, {"offline-task", "offline", "storage"}} {
+		j, e := s.q.add(9, item.target, Source{Peer: item.peer}, false)
+		must(t, e)
+		_, e = s.q.Exec(`UPDATE jobs SET state='WAITING_FOR_VOLUME',error=? WHERE id=?`, item.reason, j.ID)
+		must(t, e)
+	}
+
 	for i, id := range []string{"req-pending", "req-decline"} {
 		v := targets[i]
 		b, e := s.pending(v.Name)

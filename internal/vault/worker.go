@@ -400,16 +400,22 @@ func (s *service) archives(ctx context.Context) {
 			wait(ctx, 3*time.Second)
 			continue
 		}
-		if e = s.archive(ctx, j); e != nil && ctx.Err() == nil {
-			code := ErrorCodeOf(e)
-			if code == CodeInternal || code == CodeInvalid {
-				code = CodeStorage
-			}
-			_, _ = s.q.Exec(`UPDATE jobs SET state='WAITING_FOR_VOLUME',due=unixepoch()+10,error=?,speed=0,updated=unixepoch() WHERE id=? AND state='ARCHIVING'`, string(code), j.ID)
-			if code == j.Error {
-				continue
-			}
-		}
-		s.notify(ctx, j)
+		s.archiveJob(ctx, j)
 	}
+}
+
+// Persist the archive wait reason without changing the existing task state
+// or retry schedule. Notify only when the reason changes or archiving succeeds.
+func (s *service) archiveJob(ctx context.Context, j job) {
+	if e := s.archive(ctx, j); e != nil && ctx.Err() == nil {
+		code := ErrorCodeOf(e)
+		if code == CodeInternal || code == CodeInvalid {
+			code = CodeStorage
+		}
+		_, _ = s.q.Exec(`UPDATE jobs SET state='WAITING_FOR_VOLUME',due=unixepoch()+10,error=?,speed=0,updated=unixepoch() WHERE id=? AND state='ARCHIVING'`, string(code), j.ID)
+		if code == j.Error {
+			return
+		}
+	}
+	s.notify(ctx, j)
 }
