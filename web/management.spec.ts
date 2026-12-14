@@ -488,7 +488,7 @@ test("staging geometry, exact units, overlay loading and toast", async ({
   // next frame. Waiting only for getAnimations() can sample the pre-transition
   // transform. Test stable layout separately from intentional page motion.
   await page.waitForFunction(() => {
-    const body = document.querySelector(".page-body");
+    const body = document.querySelector('.page-body[data-page="7"]');
     return (
       body &&
       !body.classList.contains("page-enter-active") &&
@@ -507,8 +507,8 @@ test("staging geometry, exact units, overlay loading and toast", async ({
   );
   const geometry = () =>
     page.evaluate((elements) => {
-      const origin = document
-        .querySelector(".form-panel")!
+      const origin = elements[0]!
+        .closest(".form-panel")!
         .getBoundingClientRect();
       // Blink layout units are 1/64 CSS px; remove floating point cancellation
       // from subtracting the shared viewport translation (not visual movement).
@@ -541,7 +541,9 @@ test("staging geometry, exact units, overlay loading and toast", async ({
   const saveButton = button(page, "Save");
   await saveButton.scrollIntoViewIfNeeded();
   const before = await saveButton.boundingBox();
-  const bodyBefore = await page.locator(".page-body").boundingBox();
+  const bodyBefore = await page
+    .locator('.page-body[data-page="7"]')
+    .boundingBox();
   await page.screenshot({
     path: test.info().outputPath("staging-idle.png"),
     animations: "disabled",
@@ -559,7 +561,9 @@ test("staging geometry, exact units, overlay loading and toast", async ({
     await expect(page.locator(".global-loading")).toBeVisible();
     await expect(saveButton).toHaveAttribute("aria-busy", "true");
     expect(await saveButton.boundingBox()).toEqual(before);
-    expect(await page.locator(".page-body").boundingBox()).toEqual(bodyBefore);
+    expect(
+      await page.locator('.page-body[data-page="7"]').boundingBox(),
+    ).toEqual(bodyBefore);
     await page.screenshot({
       path: test.info().outputPath("staging-loading.png"),
       fullPage: false,
@@ -569,7 +573,9 @@ test("staging geometry, exact units, overlay loading and toast", async ({
   }
   await expect(page.getByRole("status")).toHaveText("Saved");
   await expect(page.locator(".global-loading")).toHaveCount(0);
-  expect(await page.locator(".page-body").boundingBox()).toEqual(bodyBefore);
+  expect(await page.locator('.page-body[data-page="7"]').boundingBox()).toEqual(
+    bodyBefore,
+  );
   await page.screenshot({
     animations: "disabled",
     path: test.info().outputPath("staging-saved.png"),
