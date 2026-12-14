@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"github.com/go-telegram/bot"
-	"github.com/go-telegram/bot/models"
 	"televault/internal/storage"
 )
 
@@ -140,9 +139,7 @@ func TestArchiveCallbackOwnerOnly(t *testing.T) {
 	_, err := q.Exec(`INSERT INTO archive_requests(target,id,identity,manifest,state) VALUES('media','request','mount','digest','pending')`)
 	must(t, err)
 	for _, user := range []int64{10, 9} {
-		cb := &models.CallbackQuery{ID: "cb", From: models.User{ID: user}, Data: "storage_decline request"}
-		cb.Message = models.MaybeInaccessibleMessage{Type: models.MaybeInaccessibleMessageTypeMessage, Message: &models.Message{From: &models.User{ID: client.ID()}, Chat: models.Chat{ID: user, Type: models.ChatTypePrivate}}}
-		s.handle(t.Context(), client, &models.Update{CallbackQuery: cb})
+		s.handle(t.Context(), client, archiveCallback(client, "request", "storage_decline", 11, user))
 		c, err := s.request("media")
 		must(t, err)
 		if (user == 9) != (c.State == "declined") {

@@ -496,6 +496,7 @@ type botRecorder struct {
 	answered     []string
 	deleteError  string
 	editError    string
+	sendError    string
 }
 
 func (r *botRecorder) handler(t *testing.T) http.HandlerFunc {
@@ -515,8 +516,13 @@ func (r *botRecorder) handler(t *testing.T) http.HandlerFunc {
 			r.sent = append(r.sent, text)
 			r.markup = append(r.markup, req.FormValue("reply_markup"))
 			id := len(r.sent) + 10
+			body := r.sendError
 			r.mu.Unlock()
 			w.Header().Set("Content-Type", "application/json")
+			if body != "" {
+				fmt.Fprint(w, body)
+				return
+			}
 			fmt.Fprintf(w, `{"ok":true,"result":{"message_id":%d,"date":1,"chat":{"id":%d,"type":"private"},"text":"ok"}}`, id, chatID)
 		case strings.HasSuffix(req.URL.Path, "/editMessageText"), strings.HasSuffix(req.URL.Path, "/editMessageReplyMarkup"):
 			if e := req.ParseMultipartForm(1 << 20); e != nil {

@@ -61,10 +61,10 @@ func (s *service) submit(ctx context.Context, user int64, src Source, confirm bo
 	// A repeated link resolves to the same durable job. Do not create another
 	// interactive card or replace the handle used for status updates.
 	if j.Msg > 0 {
-		_, _ = s.bot.SendMessage(sendCtx, &bot.SendMessageParams{ChatID: user, Text: text(lang, "task_exists", j.ID)})
+		_, _ = s.sendChatMessage(sendCtx, s.bot, user, &bot.SendMessageParams{ChatID: user, Text: text(lang, "task_exists", j.ID)})
 		return nil
 	}
-	m, e := s.bot.SendMessage(sendCtx, &bot.SendMessageParams{
+	m, e := s.sendChatMessage(sendCtx, s.bot, user, &bot.SendMessageParams{
 		ChatID:      user,
 		Text:        describe(taskFrom(j, nil, 0, 0, 0), lang, false),
 		ReplyMarkup: buttons(j, lang),
@@ -218,6 +218,7 @@ func (s *service) handle(ctx context.Context, b *bot.Bot, u *models.Update) {
 		user = m.From.ID
 		code = m.From.LanguageCode
 		textInput = strings.TrimSpace(m.Text)
+		s.noteArchiveChatActivity(b.ID(), user, m.ID)
 	}
 	lang := s.resolveLang(ctx, user, code)
 	answer := func(txt string) {
@@ -225,7 +226,7 @@ func (s *service) handle(ctx context.Context, b *bot.Bot, u *models.Update) {
 			txt = "—"
 		}
 		r := []rune(txt)
-		_, _ = b.SendMessage(ctx, &bot.SendMessageParams{ChatID: user, Text: string(r[:min(len(r), 3500)])})
+		_, _ = s.sendChatMessage(ctx, b, user, &bot.SendMessageParams{ChatID: user, Text: string(r[:min(len(r), 3500)])})
 	}
 	notice := ""
 	var archiveRequest, taskCard string
@@ -372,13 +373,12 @@ func (s *service) handle(ctx context.Context, b *bot.Bot, u *models.Update) {
 				return errUnauthorized
 			}
 			archiveRequest = arg
-			s.recoverArchivePrompt(m, b, arg)
 			if cmd == "/storage_confirm" {
 				notice = text(lang, "ok_store_confirm")
 			} else {
 				notice = text(lang, "ok_store_decline")
 			}
-			return s.decide(ctx, cmd[1:], arg)
+			return s.decideArchiveCallback(ctx, b, m, cmd[1:], arg)
 		case "/flush":
 			if _, e := s.q.Exec("UPDATE jobs SET due=0,updated=unixepoch() WHERE state='WAITING_FOR_VOLUME'"); e != nil {
 				return e

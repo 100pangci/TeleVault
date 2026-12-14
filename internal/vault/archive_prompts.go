@@ -2,7 +2,9 @@ package vault
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"time"
@@ -26,6 +28,81 @@ func (s *service) recordArchivePrompt(request string, botID, chat int64, msg int
 	if _, err := s.q.Exec(`INSERT OR IGNORE INTO archive_prompt_messages(request,bot,chat,msg) VALUES(?,?,?,?)`, request, botID, chat, msg); err != nil {
 		slog.Warn("archive prompt tracking failed")
 	}
+}
+
+// Observe only ordinary owner-chat messages, not archive prompts themselves.
+// A durable watermark prevents multiple target cards from continually moving
+// past one another and keeps the decision correct across a service restart.
+func archiveChatFloorKey(botID, chat int64) string {
+	return fmt.Sprintf("archive_chat_floor:%d:%d", botID, chat)
+}
+
+func (s *service) noteArchiveChatActivity(botID, chat int64, msg int) {
+	if s.q.DB == nil || botID <= 0 || chat <= 0 || chat != s.Owner || msg <= 0 {
+		return
+	}
+	_, err := s.q.Exec(`INSERT INTO meta(key,value) VALUES(?,CAST(? AS TEXT))
+		ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE CAST(excluded.value AS INTEGER)>CAST(meta.value AS INTEGER)`, archiveChatFloorKey(botID, chat), msg)
+	if err != nil {
+		slog.Warn("archive chat activity tracking failed")
+	}
+}
+
+func (s *service) sendChatMessage(ctx context.Context, b *bot.Bot, chat int64, params *bot.SendMessageParams) (*models.Message, error) {
+	m, err := b.SendMessage(ctx, params)
+	if err == nil && m != nil {
+		s.noteArchiveChatActivity(b.ID(), chat, m.ID)
+	}
+	return m, err
+}
+
+func (s *service) archivePromptBuried(p archivePrompt) bool {
+	var latest int
+	return s.q.QueryRow(`SELECT CAST(value AS INTEGER) FROM meta WHERE key=?`, archiveChatFloorKey(p.bot, p.chat)).Scan(&latest) == nil && latest > p.msg
+}
+
+// Move a card only after a newer ordinary chat message has been observed.
+// Send before retiring the old card: a failed send leaves the active handle
+// intact. On success, the durable handoff makes the old controls stale even
+// when Telegram temporarily refuses to delete the old message.
+// Called under promptMu, with archiveMu held by the caller.
+func (s *service) moveArchivePrompt(ctx context.Context, p archivePrompt, msg string, markup *models.InlineKeyboardMarkup) error {
+	sendCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	m, err := s.bot.SendMessage(sendCtx, &bot.SendMessageParams{ChatID: p.chat, Text: msg, ReplyMarkup: markup})
+	if err != nil {
+		return err
+	}
+	if m == nil || m.ID <= p.msg {
+		return errors.New("archive prompt replacement not acknowledged")
+	}
+	// Use a single transaction to change which Telegram message may act
+	// on this request. A failed transaction leaves the original intact.
+	err = func() error {
+		tx, err := s.q.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if err = changed(tx.ExecContext(ctx, `UPDATE archive_prompt_messages SET request='closed:'||request,due=0 WHERE bot=? AND chat=? AND msg=? AND request=?`, p.bot, p.chat, p.msg, p.request)); err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, `INSERT INTO archive_prompt_messages(request,bot,chat,msg) VALUES(?,?,?,?)`, p.request, p.bot, p.chat, m.ID); err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, `UPDATE archive_requests SET notified=1 WHERE id=? AND state='pending'`, p.request); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}()
+	if err != nil {
+		// The replacement never became authoritative; best effort removal.
+		_ = s.retireArchivePrompt(ctx, archivePrompt{request: p.request, bot: p.bot, chat: p.chat, msg: m.ID})
+		return err
+	}
+	s.deferArchiveEdit(m.ID, time.Second)
+	// The existing sweeper retires the closed handle and retries failures.
+	return nil
 }
 
 func emptyKeyboard() *models.InlineKeyboardMarkup {
@@ -54,6 +131,37 @@ func (s *service) recoverArchivePrompt(m *models.Message, b *bot.Bot, request st
 		hasCallback(m, "storage_confirm "+request) && hasCallback(m, "storage_decline "+request) {
 		s.recordArchivePrompt(request, b.ID(), m.Chat.ID, m.ID)
 	}
+}
+
+// A relocated prompt keeps the same request ID, but only its currently
+// tracked message may approve or decline it. Serialize verification and
+// decision with a move to eliminate races with deletion or replacement.
+func (s *service) decideArchiveCallback(ctx context.Context, b *bot.Bot, m *models.Message, op, request string) error {
+	s.archiveMu.RLock()
+	defer s.archiveMu.RUnlock()
+	s.promptMu.Lock()
+	defer s.promptMu.Unlock()
+	p, err := s.archiveHandle(request)
+	if err == nil {
+		if p.msg != m.ID {
+			return errConflict
+		}
+	} else if errors.Is(err, sql.ErrNoRows) {
+		// Only genuine legacy cards without any handle can be recovered.
+		var tracked string
+		err = s.q.QueryRow(`SELECT request FROM archive_prompt_messages WHERE bot=? AND chat=? AND msg=?`, b.ID(), m.Chat.ID, m.ID).Scan(&tracked)
+		if err == nil || !errors.Is(err, sql.ErrNoRows) {
+			return errConflict
+		}
+		s.recoverArchivePrompt(m, b, request)
+		p, err = s.archiveHandle(request)
+		if err != nil || p.msg != m.ID {
+			return errConflict
+		}
+	} else {
+		return err
+	}
+	return s.decideLocked(ctx, op, request)
 }
 
 func telegramBadRequest(err error, fragment string) bool {

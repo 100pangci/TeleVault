@@ -233,6 +233,12 @@ func (s *service) sendRequest(ctx context.Context, c confirmation, b batch) {
 		if time.Now().Before(s.archiveEditNotBefore[p.msg]) {
 			return
 		}
+		if s.archivePromptBuried(p) {
+			if e := s.moveArchivePrompt(ctx, p, msg, markup); e != nil {
+				s.deferArchiveMoveFailure(p.msg, e)
+			}
+			return
+		}
 		edited, e := s.updateArchiveMessage(ctx, p, msg, markup)
 		if e != nil {
 			var limited *bot.TooManyRequestsError
@@ -271,6 +277,15 @@ func (s *service) deferArchiveEdit(msg int, delay time.Duration) {
 	s.archiveEditNotBefore[msg] = time.Now().Add(delay)
 }
 
+func (s *service) deferArchiveMoveFailure(msg int, err error) {
+	delay := time.Second
+	var limited *bot.TooManyRequestsError
+	if errors.As(err, &limited) {
+		delay = time.Duration(max(1, limited.RetryAfter)) * time.Second
+	}
+	s.deferArchiveEdit(msg, delay)
+}
+
 // Preview messages show staged names before the volume is ready, without
 // a confirmation button. The scheduler promotes the same durable handle
 // to the actual request once the mount can be authorized.
@@ -307,7 +322,11 @@ func (s *service) refreshArchivePreviews(ctx context.Context) {
 		if e == nil {
 			// Coalesce rapid manifest changes and retry transient delivery errors.
 			// Never create a request or touch a grant from the notification loop.
-			if c.State == "pending" && !c.notified && c.manifest == b.hash() {
+			if c.State == "pending" && c.manifest == b.hash() {
+				p, err := s.archiveHandle(c.ID)
+				if c.notified && (err != nil || !s.archivePromptBuried(p)) {
+					continue
+				}
 				st := s.probe(t)
 				if st.Identity == c.identity && enough(t, st, b.size()) {
 					c.Path, c.Count, c.Bytes, c.Free = t.Path, len(b), b.size(), st.Free
@@ -326,11 +345,25 @@ func (s *service) refreshArchivePreviews(ctx context.Context) {
 		} // the worker will promote this handle
 		c = confirmation{Target: t.Name, Path: t.Path, Free: st.Free}
 		msg, markup, e := archivePromptView(s.userLang(ctx, s.Owner), c, b, 0, true)
-		if e != nil || s.archivePreviewText[key] == msg {
+		if e != nil {
 			continue
 		}
 		p, e := s.archiveHandle(key)
 		if e == nil {
+			if s.archivePromptBuried(p) {
+				if time.Now().Before(s.archiveEditNotBefore[p.msg]) {
+					continue
+				}
+				if err := s.moveArchivePrompt(ctx, p, msg, markup); err != nil {
+					s.deferArchiveMoveFailure(p.msg, err)
+				} else {
+					s.archivePreviewText[key] = msg
+				}
+				continue
+			}
+			if s.archivePreviewText[key] == msg {
+				continue
+			}
 			edited, e := s.updateArchiveMessage(ctx, p, msg, markup)
 			if e != nil {
 				continue
@@ -444,5 +477,5 @@ func (s *service) archiveBatchComplete(ctx context.Context, target string) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
-	_, _ = s.bot.SendMessage(ctx, &bot.SendMessageParams{ChatID: s.Owner, Text: text(s.userLang(ctx, s.Owner), "archive_batch_complete", target)})
+	_, _ = s.sendChatMessage(ctx, s.bot, s.Owner, &bot.SendMessageParams{ChatID: s.Owner, Text: text(s.userLang(ctx, s.Owner), "archive_batch_complete", target)})
 }

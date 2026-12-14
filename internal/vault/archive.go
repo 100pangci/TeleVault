@@ -198,6 +198,10 @@ func (s *service) authorize(ctx context.Context, t storage.Target, st storage.St
 func (s *service) decide(ctx context.Context, op, id string) error {
 	s.archiveMu.RLock()
 	defer s.archiveMu.RUnlock()
+	return s.decideLocked(ctx, op, id)
+}
+
+func (s *service) decideLocked(ctx context.Context, op, id string) error {
 	var name string
 	if s.q.QueryRowContext(ctx, `SELECT target FROM archive_requests WHERE id=?`, id).Scan(&name) != nil {
 		return invalid

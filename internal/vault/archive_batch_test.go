@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 	"televault/internal/storage"
 )
@@ -322,5 +323,151 @@ func TestArchivePromptEditFailureRetriesWithoutDuplicate(t *testing.T) {
 	must(t, q.QueryRow(`SELECT count(*) FROM archive_prompt_messages`).Scan(&count))
 	if count != 1 {
 		t.Fatal("stale handle retained", count)
+	}
+}
+
+// A real task notification or command reply can bury a card even while the
+// manifest is unchanged. The next sweep moves it; stale callbacks cannot
+// authorize the batch and periodic polling does not resend it again.
+func TestArchivePromptMovesBelowNewOwnerMessage(t *testing.T) {
+	s, client, q, rec := newBotService(t)
+	target, st, batch := archivePromptFixture(t, s)
+	_ = s.authorize(t.Context(), target, *st, batch)
+	c, e := s.request(target.Name)
+	must(t, e)
+	s.handle(t.Context(), client, &models.Update{Message: &models.Message{
+		ID: 12, Text: "/status", From: &models.User{ID: s.Owner}, Chat: models.Chat{ID: s.Owner, Type: models.ChatTypePrivate},
+	}})
+	// The durable watermark must also be honored immediately after restart.
+	restarted := &service{Config: s.Config, q: q, bot: client, probeTarget: s.probeTarget}
+	restarted.online.Store(true)
+	restarted.refreshArchivePreviews(t.Context())
+	h, e := restarted.archiveHandle(c.ID)
+	must(t, e)
+	if h.msg != 13 || len(rec.sent) != 3 || !strings.Contains(rec.lastMarkup(), "storage_confirm "+c.ID) {
+		t.Fatal(h, rec.sent, rec.markup)
+	}
+	var retired string
+	must(t, q.QueryRow(`SELECT request FROM archive_prompt_messages WHERE msg=11`).Scan(&retired))
+	if retired != "closed:"+c.ID {
+		t.Fatal(retired)
+	}
+	// Reject the same request ID on a superseded Telegram message, including
+	// after the old handle has been successfully deleted from the database.
+	restarted.handle(t.Context(), client, archiveCallback(client, c.ID, "storage_confirm", 11, s.Owner))
+	restarted.cleanArchivePrompts(t.Context(), "")
+	restarted.handle(t.Context(), client, archiveCallback(client, c.ID, "storage_decline", 11, s.Owner))
+	fresh, e := restarted.request(target.Name)
+	must(t, e)
+	if fresh.State != "pending" || !fresh.notified || fresh.ID != c.ID || len(rec.deleted) != 1 || rec.deleted[0] != 11 {
+		t.Fatal(fresh, rec.deleted)
+	}
+	restarted.refreshArchivePreviews(t.Context())
+	restarted.refreshArchivePreviews(t.Context())
+	if len(rec.sent) != 3 {
+		t.Fatal("idle polling resent archive card", rec.sent)
+	}
+	restarted.handle(t.Context(), client, archiveCallback(client, c.ID, "storage_confirm", h.msg, s.Owner))
+	fresh, e = restarted.request(target.Name)
+	must(t, e)
+	if fresh.State != "approved" || len(rec.deleted) != 2 || rec.deleted[1] != h.msg {
+		t.Fatal(fresh, rec.deleted)
+	}
+}
+
+func TestArchivePreviewMovesOnceAndPromotes(t *testing.T) {
+	s, client, _, rec := newBotService(t)
+	target, st, _ := archivePromptFixture(t, s)
+	st.Ready = false
+	s.refreshArchivePreviews(t.Context())
+	// Other users' chat activity must not relocate the owner's card.
+	_, e := s.sendChatMessage(t.Context(), client, s.Owner+1, &bot.SendMessageParams{ChatID: s.Owner + 1, Text: "other"})
+	must(t, e)
+	s.refreshArchivePreviews(t.Context())
+	if len(rec.sent) != 2 {
+		t.Fatal(rec.sent)
+	}
+	_, e = s.sendChatMessage(t.Context(), client, s.Owner, &bot.SendMessageParams{ChatID: s.Owner, Text: "new job"})
+	must(t, e)
+	addArchiveFixtureJob(t, s, "second", target.Name, "new.mp4")
+	s.refreshArchivePreviews(t.Context())
+	s.cleanArchivePrompts(t.Context(), "")
+	s.refreshArchivePreviews(t.Context())
+	p, e := s.archiveHandle(archivePreviewPrefix + target.Name)
+	must(t, e)
+	if p.msg != 14 || len(rec.sent) != 4 || !strings.Contains(rec.lastSent(), "new.mp4") || len(rec.deleted) != 1 || rec.deleted[0] != 11 {
+		t.Fatal(p, rec.sent, rec.deleted)
+	}
+	// A subsequent promotion at the bottom still edits the same card.
+	s.archiveEditNotBefore[p.msg] = time.Now().Add(-time.Second)
+	st.Ready = true
+	batch, e := s.pending(target.Name)
+	must(t, e)
+	_ = s.authorize(t.Context(), target, *st, batch)
+	c, e := s.request(target.Name)
+	must(t, e)
+	active, e := s.archiveHandle(c.ID)
+	must(t, e)
+	if active.msg != p.msg || len(rec.sent) != 4 || !strings.Contains(rec.editedMarkup[len(rec.editedMarkup)-1], "storage_confirm "+c.ID) {
+		t.Fatal(active, rec.sent, rec.edited)
+	}
+}
+
+func TestArchivePromptMoveFailureKeepsOldCard(t *testing.T) {
+	s, client, q, rec := newBotService(t)
+	target, st, batch := archivePromptFixture(t, s)
+	_ = s.authorize(t.Context(), target, *st, batch)
+	c, e := s.request(target.Name)
+	must(t, e)
+	_, e = s.sendChatMessage(t.Context(), client, s.Owner, &bot.SendMessageParams{ChatID: s.Owner, Text: "new message"})
+	must(t, e)
+	rec.sendError = `{"ok":false,"error_code":500,"description":"temporary failure"}`
+	s.refreshArchivePreviews(t.Context())
+	s.cleanArchivePrompts(t.Context(), "")
+	p, e := s.archiveHandle(c.ID)
+	must(t, e)
+	if p.msg != 11 || len(rec.deleted) != 0 {
+		t.Fatal("failed send retired live prompt", p, rec.deleted)
+	}
+	rec.sendError = ""
+	s.archiveEditNotBefore[11] = time.Now().Add(-time.Second)
+	s.refreshArchivePreviews(t.Context())
+	s.cleanArchivePrompts(t.Context(), "")
+	p, e = s.archiveHandle(c.ID)
+	must(t, e)
+	var count int
+	must(t, q.QueryRow(`SELECT count(*) FROM archive_prompt_messages`).Scan(&count))
+	if p.msg <= 12 || len(rec.deleted) != 1 || rec.deleted[0] != 11 || count != 1 {
+		t.Fatal(p, rec.deleted, count)
+	}
+}
+
+func TestArchiveCardsDoNotLeapfrogEachOther(t *testing.T) {
+	s, client, _, rec := newBotService(t)
+	target, st, _ := archivePromptFixture(t, s)
+	second := target
+	second.Name, second.Path = "other", "/archive/other"
+	must(t, s.saveTargets([]storage.Target{target, second}))
+	addArchiveFixtureJob(t, s, "second", second.Name, "other.mp4")
+	st.Ready = false
+	s.refreshArchivePreviews(t.Context())
+	s.refreshArchivePreviews(t.Context())
+	if len(rec.sent) != 2 {
+		t.Fatal("target cards moved without ordinary messages", rec.sent)
+	}
+	_, e := s.sendChatMessage(t.Context(), client, s.Owner, &bot.SendMessageParams{ChatID: s.Owner, Text: "new message"})
+	must(t, e)
+	s.refreshArchivePreviews(t.Context())
+	s.cleanArchivePrompts(t.Context(), "")
+	s.refreshArchivePreviews(t.Context())
+	if len(rec.sent) != 5 || len(rec.deleted) != 2 {
+		t.Fatal("target cards leapfrogged or did not move", rec.sent, rec.deleted)
+	}
+	for _, name := range []string{target.Name, second.Name} {
+		p, e := s.archiveHandle(archivePreviewPrefix + name)
+		must(t, e)
+		if p.msg <= 13 {
+			t.Fatal("buried target card", p)
+		}
 	}
 }
