@@ -56,11 +56,11 @@ Measured using the same installed production build toolchain against main at
 | Artifact | Before | After |
 | --- | ---: | ---: |
 | JavaScript | 137,751 | 166,801 |
-| CSS | 24,551 | 33,309 |
+| CSS | 24,551 | 33,374 |
 | HTML | 394 | 440 |
 | Initial theme script | 0 | 239 |
 | Bundled license notices | 7,718 | 7,718 |
-| **Embedded total** | **170,414** | **208,507** |
+| **Embedded total** | **170,414** | **208,572** |
 
 No additional runtime dependency, image or font assets are shipped.
 The screenshots are documentation, not embedded resources.

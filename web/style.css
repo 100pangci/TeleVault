@@ -1431,7 +1431,7 @@ section.panel,
 .log-entry {
   display: grid;
   grid-template-columns:
-    minmax(120px, 1.2fr) 64px minmax(70px, 0.7fr) minmax(0, 3fr)
+    minmax(120px, 1.2fr) 86px minmax(70px, 0.7fr) minmax(0, 3fr)
     44px;
   gap: 12px;
   align-items: center;
@@ -1439,6 +1439,10 @@ section.panel,
   border-bottom: 1px solid var(--outline-variant);
   font-size: 0.85rem;
   overflow-wrap: anywhere;
+}
+.log-entry .status-badge {
+  white-space: nowrap;
+  overflow-wrap: normal;
 }
 .log-entry time {
   font-variant-numeric: tabular-nums;

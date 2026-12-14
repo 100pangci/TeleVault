@@ -572,6 +572,22 @@ test("lifetime usage and safe system events in the real service", async ({
   await button(page, "Export JSONL").click();
   const exported = await download;
   expect(exported.suggestedFilename()).toBe("televault-events.jsonl");
+  await expect(logs.locator(".status-badge").first()).toBeVisible();
+  expect(
+    await logs.locator(".status-badge").evaluateAll((badges) =>
+      badges.every((badge) => {
+        const style = getComputedStyle(badge);
+        return (
+          badge.clientHeight <=
+          parseFloat(style.lineHeight) +
+            parseFloat(style.paddingTop) +
+            parseFloat(style.paddingBottom) +
+            1
+        );
+      }),
+    ),
+  ).toBe(true);
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
   await page.screenshot({
     animations: "disabled",
     path: test.info().outputPath("system-logs.png"),
@@ -581,6 +597,7 @@ test("lifetime usage and safe system events in the real service", async ({
   await expect
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
     .toBeLessThanOrEqual(390);
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
   await page.screenshot({
     animations: "disabled",
     path: test.info().outputPath("system-logs-mobile.png"),
