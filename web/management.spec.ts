@@ -484,25 +484,49 @@ test("staging geometry, exact units, overlay loading and toast", async ({
   const threads = page.getByLabel("Threads", { exact: true }),
     parallel = page.getByLabel("Parallelism", { exact: true });
   await expect(capacity).toBeVisible();
-  await page.waitForFunction(
-    () => document.querySelector(".page-body")?.getAnimations().length === 0,
-  );
-  const a = await capacity.boundingBox(),
-    b = await reserve.boundingBox(),
-    c = await threads.boundingBox(),
-    d = await parallel.boundingBox();
-  expect(a!.y).toBe(b!.y);
-  expect(a!.height).toBe(b!.height);
-  expect(c!.y).toBe(d!.y);
-  expect(c!.height).toBe(d!.height);
+  // Vue applies the enter classes before starting CSS transitions on the
+  // next frame. Waiting only for getAnimations() can sample the pre-transition
+  // transform. Test stable layout separately from intentional page motion.
+  await page.waitForFunction(() => {
+    const body = document.querySelector(".page-body");
+    return (
+      body &&
+      !body.classList.contains("page-enter-active") &&
+      !body.classList.contains("page-enter-from") &&
+      getComputedStyle(body).transform === "none" &&
+      body.getAnimations().length === 0
+    );
+  });
+  const docRect = (control: typeof capacity) =>
+    control.evaluate((element) => {
+      const rect = element.getBoundingClientRect();
+      return {
+        x: rect.x + window.scrollX,
+        y: rect.y + window.scrollY,
+        width: rect.width,
+        height: rect.height,
+      };
+    });
+  const a = await docRect(capacity),
+    b = await docRect(reserve),
+    c = await docRect(threads),
+    d = await docRect(parallel);
+  expect(a.y).toBe(b.y);
+  expect(a.height).toBe(b.height);
+  expect(c.y).toBe(d.y);
+  expect(c.height).toBe(d.height);
   await capacity.fill("53687091201");
   await page.getByLabel("Capacity · Unit", { exact: true }).selectOption("GiB");
   await expect(page.getByLabel("Capacity (GiB)", { exact: true })).toHaveValue(
     "50.000000000931322574615478515625",
   );
+  expect(await docRect(reserve)).toEqual(b);
+  expect(await docRect(threads)).toEqual(c);
   await page.getByLabel("Capacity · Unit", { exact: true }).selectOption("B");
   await expect(capacity).toHaveValue("53687091201");
-  expect(await reserve.boundingBox()).toEqual(b);
+  expect(await docRect(reserve)).toEqual(b);
+  expect(await docRect(threads)).toEqual(c);
+  expect(await docRect(parallel)).toEqual(d);
   const saveButton = button(page, "Save");
   await saveButton.scrollIntoViewIfNeeded();
   const before = await saveButton.boundingBox();
