@@ -58,7 +58,7 @@ if [[ $archive_host != /* || ! $archive_host =~ ^/[a-zA-Z0-9_./@+-]+$ ]]; then
     printf 'Invalid archive directory: use a normalized absolute path without spaces\n' >&2
     exit 2
 fi
-if [[ ! $bind =~ ^[0-9a-fA-F:.\[\]]+$ || ! $port =~ ^[0-9]+$ ]] || ((10#$port < 1 || 10#$port > 65535)); then
+if [[ ! $bind =~ ^[0-9a-fA-F:.]+$ && ! $bind =~ ^\[[0-9a-fA-F:]+\]$ ]] || [[ ! $port =~ ^[0-9]+$ ]] || ((10#$port < 1 || 10#$port > 65535)); then
     printf 'Invalid TELEVAULT_BIND or TELEVAULT_PORT\n' >&2
     exit 2
 fi

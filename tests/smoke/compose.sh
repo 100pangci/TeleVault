@@ -91,7 +91,7 @@ export TELEVAULT_STAGING_HOST="$base/staging"
 export TELEVAULT_ARCHIVE_HOST="$base/archive"
 export TELEVAULT_USERNS_MODE=host
 # Exercise the published host address, never the container bridge address.
-export TELEVAULT_BIND=0.0.0.0 TELEVAULT_PORT="$port"
+export TELEVAULT_BIND=0.0.0.0 TELEVAULT_PORT="$port" TELEVAULT_UI_HOST=nas.test
 host_ip=$(hostname -I | awk '{print $1}')
 [[ -n $host_ip ]] || fail "no host IPv4 address"
 export TELEVAULT_IMAGE="$image"
@@ -136,6 +136,10 @@ check_common() {
     wait_ready "$origin"
     curl --noproxy "*" -fsS "http://127.0.0.1:$port/api/session" >/dev/null
     [[ $(curl --noproxy "*" -s -o /dev/null -w "%{http_code}" -H "Host: attacker.example" "$origin/api/session") == 403 ]] || fail "untrusted Host accepted"
+    curl --noproxy "*" -fsS -H "Host: nas.test:$port" "$origin/api/session" >/dev/null || fail "trusted name rejected"
+    curl --noproxy "*" -fsS -H "Host: [2001:db8::1]:$port" "$origin/api/session" >/dev/null || fail "IPv6 Host rejected"
+    [[ $(curl --noproxy "*" -s -o /dev/null -w "%{http_code}" -H 'Content-Type: application/json' -H 'Origin: http://attacker.example' -d '{"Create":true,"Password":"Smoke-Test-Password-2026"}' "$origin/api/login") == 403 ]] || fail "cross-origin setup accepted"
+    [[ $(curl --noproxy "*" -s -o /dev/null -w "%{http_code}" -H 'Content-Type: application/json' -H "Origin: $origin" -d '{"Create":true,"Password":"Smoke-Test-Password-2026"}' "$origin/api/login") == 403 ]] || fail "setup without token accepted"
     curl --noproxy "*" -fsS "$origin/" -o "$base/index.html"
     grep -q 'id="app"' "$base/index.html" || fail "embedded web interface is missing"
     api_setup "$origin"
@@ -172,6 +176,16 @@ if [[ $mode != independent ]]; then
     running=1
     docker compose -p "$project" -f "$compose_existing" -f "$compose_host" up -d --no-build
     check_common "$compose_existing"
+    # Rebind the published forwarder to a custom loopback-only port and
+    # recreate the application while retaining its data and administrator.
+    export TELEVAULT_BIND=127.0.0.1 TELEVAULT_PORT=$((port + 1))
+    docker compose -p "$project" -f "$compose_existing" -f "$compose_host" up -d --no-deps --force-recreate ui-forward televault
+    local_origin="http://127.0.0.1:$TELEVAULT_PORT"
+    wait_ready "$local_origin"
+    [[ $(curl --noproxy "*" -s -o /dev/null -w "%{http_code}" "http://$host_ip:$TELEVAULT_PORT/api/session") == 000 ]] || fail "loopback binding exposed on host IP"
+    jq -e '.Create == false' "$base/session.json" >/dev/null || fail "administrator lost after recreation"
+    curl --noproxy "*" -fsS -H 'Content-Type: application/json' -H "Origin: $local_origin" -d '{"Password":"Smoke-Test-Password-2026"}' "$local_origin/api/login" >/dev/null || fail "existing administrator cannot log in"
+    export TELEVAULT_BIND=0.0.0.0 TELEVAULT_PORT="$port"
     docker compose -p "$project" -f "$compose_existing" -f "$compose_host" down -v --remove-orphans >/dev/null
     running=0
     docker network rm televault-internal >/dev/null
