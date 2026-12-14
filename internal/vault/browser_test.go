@@ -91,6 +91,13 @@ func TestBrowserStorageServer(t *testing.T) {
 	m := &management{base: defaults(""), ctx: t.Context()}
 	must(t, m.initAuth())
 	must(t, m.load())
+	m.eventsLog = newEventStore(m.base.Data)
+	m.eventsLog.emit("service_start", "")
+	for range 120 {
+		m.eventsLog.emit("download_complete", "")
+	}
+	m.eventsLog.emit("archive_request", "")
+	m.eventsLog.emit("proxy_error", "")
 	m.rebuild()
 	defer m.shutdown()
 	s := m.s

@@ -9,14 +9,15 @@ import (
 // A prompt gets its own unbuffered channel. An input cannot be replayed into
 // a later prompt; neither answers nor child process output enter snapshots.
 type loginController struct {
-	mu      sync.Mutex
-	cancel  context.CancelFunc
-	done    chan struct{}
-	prompt  string
-	answer  chan string
-	qr      []byte
-	failed  bool
-	manager *LoginManager
+	eventsLog *eventStore
+	mu        sync.Mutex
+	cancel    context.CancelFunc
+	done      chan struct{}
+	prompt    string
+	answer    chan string
+	qr        []byte
+	failed    bool
+	manager   *LoginManager
 }
 
 func (l *loginController) close() {
@@ -55,6 +56,7 @@ func (l *loginController) start(ctx context.Context, mode string) {
 	ctx, l.cancel = context.WithCancel(ctx)
 	l.done = make(chan struct{})
 	l.failed = false
+	l.eventsLog.emit("login_start", "")
 	opts := LoginOptions{Mode: LoginMode(mode), Relogin: true}
 	opts.QR = func(ctx context.Context, q QRCode) error {
 		l.mu.Lock()
@@ -84,6 +86,13 @@ func (l *loginController) start(ctx context.Context, mode string) {
 		defer l.mu.Unlock()
 		l.qr = nil
 		l.failed = e != nil && ctx.Err() == nil
+		if ctx.Err() != nil {
+			l.eventsLog.emit("login_cancel", "")
+		} else if e != nil {
+			l.eventsLog.emit("login_error", "")
+		} else {
+			l.eventsLog.emit("login_complete", "")
+		}
 	}()
 }
 func (m *management) telegram(ctx context.Context, op string, in input) (any, error) {
@@ -136,7 +145,11 @@ func (m *management) telegram(ctx context.Context, op string, in input) (any, er
 		m.stop()
 	}
 	if op == "logout" {
-		return true, l.manager.Logout(ctx)
+		e := l.manager.Logout(ctx)
+		if e == nil {
+			l.eventsLog.emit("login_logout", "")
+		}
+		return true, e
 	}
 	l.start(m.ctx, op)
 	return true, nil

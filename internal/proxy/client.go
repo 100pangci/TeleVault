@@ -348,6 +348,27 @@ type subscriptionView struct {
 	CustomCoreType     *string `json:"customCoreType"`
 }
 
+// SubscriptionStatus exposes only schedule metadata, never URLs or names.
+type SubscriptionStatus struct {
+	Enabled    int
+	LastUpdate int64
+}
+
+func (c *Client) SubscriptionStatus(ctx context.Context) (SubscriptionStatus, error) {
+	var result SubscriptionStatus
+	items, err := c.listSubscriptions(ctx)
+	if err != nil {
+		return result, err
+	}
+	for _, item := range items {
+		if enabledSubscription(item) {
+			result.Enabled++
+			result.LastUpdate = max(result.LastUpdate, item.UpdateTime)
+		}
+	}
+	return result, nil
+}
+
 func (c *Client) listSubscriptions(ctx context.Context) ([]subscriptionView, error) {
 	data, err := c.doJSON(ctx, http.MethodGet, "/api/subscriptions", nil, nil, true)
 	if err != nil {

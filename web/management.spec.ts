@@ -62,7 +62,10 @@ test.beforeEach(async ({ page }) => {
   await page.goto(url);
   await page.getByLabel("Language").selectOption("en");
   if (test.info().title.startsWith("setup, validation"))
-    await page.screenshot({ path: test.info().outputPath("setup.png") });
+    await page.screenshot({
+      animations: "disabled",
+      path: test.info().outputPath("setup.png"),
+    });
   await page.getByLabel(/Setup token/).fill(credential);
   await page.getByLabel(/Admin password/).fill(credential);
   await button(page, "Create administrator").click();
@@ -83,7 +86,10 @@ test("setup, validation, durable progress and session protection", async ({
   page,
 }) => {
   await expect(page.getByTestId("setup-progress")).toBeVisible();
-  await page.screenshot({ path: test.info().outputPath("wizard.png") });
+  await page.screenshot({
+    animations: "disabled",
+    path: test.info().outputPath("wizard.png"),
+  });
   await page.getByLabel("SOCKS5").fill("http://localhost:9000");
   await button(page, "Save").click();
   await expect(page.getByRole("alert")).toContainText("Check the input");
@@ -96,7 +102,10 @@ test("setup, validation, durable progress and session protection", async ({
     (await page.request.post(url + "/api/config", { data: {} })).status(),
   ).toBe(403);
   await button(page, "Logout").click();
-  await page.screenshot({ path: test.info().outputPath("login.png") });
+  await page.screenshot({
+    animations: "disabled",
+    path: test.info().outputPath("login.png"),
+  });
   await page.getByLabel(/Admin password/).fill(credential);
   await button(page, "Sign in").click();
   await expect(page.locator("h1")).toHaveText("Proxy nodes");
@@ -136,12 +145,32 @@ test("shared queue and mobile layout", async ({ page }) => {
   await expect(summary).toContainText("Cancelled");
   await button(page, "Retry").click();
   await expect(summary).toContainText("Queued");
+  const entry = page.locator("details.task-entry");
+  await expect(entry).toHaveAttribute("open", "");
+  const scrollY = await page.evaluate(() => window.scrollY);
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        const stream = new EventSource("/api/events");
+        let received = 0;
+        stream.onmessage = () => {
+          if (++received === 2) {
+            stream.close();
+            resolve();
+          }
+        };
+      }),
+  );
+  await expect(entry).toHaveAttribute("open", "");
+  expect(await page.evaluate(() => window.scrollY)).toBe(scrollY);
   await page.screenshot({
+    animations: "disabled",
     path: test.info().outputPath("tasks-mobile.png"),
     fullPage: true,
   });
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.screenshot({
+    animations: "disabled",
     path: test.info().outputPath("tasks-desktop.png"),
     fullPage: true,
   });
@@ -159,6 +188,7 @@ test("shared queue and mobile layout", async ({ page }) => {
     ).toBeLessThanOrEqual(375);
     if (name === "Overview")
       await page.screenshot({
+        animations: "disabled",
         path: test.info().outputPath("overview.png"),
         fullPage: true,
       });
@@ -258,6 +288,7 @@ test("authenticated proxy list strips server and subscription details", async ({
     );
     await expect(page.getByText(/^Long node /)).toBeVisible();
     await page.screenshot({
+      animations: "disabled",
       path: test.info().outputPath("proxy-nodes.png"),
       fullPage: true,
     });
@@ -291,6 +322,12 @@ test("completed setup cursor remains durable while services are stopped", async 
   await button(page, "Save").click();
   await expect(page.getByRole("status")).toHaveText("Saved");
   await expect(page.locator("h1")).toHaveText("Staging");
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({
+    path: test.info().outputPath("staging.png"),
+    animations: "disabled",
+    fullPage: true,
+  });
   await page.reload();
   await expect(page.locator("h1")).toHaveText("Services");
   await expect(page.getByTestId("setup-progress")).toHaveCount(0);
@@ -381,7 +418,7 @@ test("responsive design system, local themes, languages and strict CSP", async (
           .evaluateAll((items) =>
             items.map((e) => e.getAttribute("aria-label")!),
           );
-        expect(names).toHaveLength(11);
+        expect(names).toHaveLength(12);
         for (const name of names) {
           await navigateUI(page, name);
           await expect(page.locator("h1")).toHaveText(name);
@@ -399,6 +436,7 @@ test("responsive design system, local themes, languages and strict CSP", async (
             (width === 1920 || width === 390)
           ) {
             await page.screenshot({
+              animations: "disabled",
               path: test.info().outputPath(`overview-${width}-${theme}.png`),
               fullPage: true,
             });
@@ -419,6 +457,10 @@ test("responsive design system, local themes, languages and strict CSP", async (
   await page.getByRole("button", { name: "Menu", exact: true }).focus();
   await page.keyboard.press("Enter");
   await expect(page.locator("nav")).toBeVisible();
+  await page.screenshot({
+    path: test.info().outputPath("mobile-drawer.png"),
+    animations: "disabled",
+  });
   await page.keyboard.press("Escape");
   await expect(page.locator("nav")).not.toBeVisible();
   await expect(
@@ -430,4 +472,118 @@ test("responsive design system, local themes, languages and strict CSP", async (
       .evaluate((e) => getComputedStyle(e).outlineStyle),
   ).not.toBe("none");
   expect(violations).toEqual([]);
+});
+
+test("staging geometry, exact units, overlay loading and toast", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await nav(page, "Staging");
+  const capacity = page.getByLabel("Capacity (B)", { exact: true }),
+    reserve = page.getByLabel("Reserved (B)", { exact: true });
+  const threads = page.getByLabel("Threads", { exact: true }),
+    parallel = page.getByLabel("Parallelism", { exact: true });
+  await expect(capacity).toBeVisible();
+  await page.waitForFunction(
+    () => document.querySelector(".page-body")?.getAnimations().length === 0,
+  );
+  const a = await capacity.boundingBox(),
+    b = await reserve.boundingBox(),
+    c = await threads.boundingBox(),
+    d = await parallel.boundingBox();
+  expect(a!.y).toBe(b!.y);
+  expect(a!.height).toBe(b!.height);
+  expect(c!.y).toBe(d!.y);
+  expect(c!.height).toBe(d!.height);
+  await capacity.fill("53687091201");
+  await page.getByLabel("Capacity · Unit", { exact: true }).selectOption("GiB");
+  await expect(page.getByLabel("Capacity (GiB)", { exact: true })).toHaveValue(
+    "50.000000000931322574615478515625",
+  );
+  await page.getByLabel("Capacity · Unit", { exact: true }).selectOption("B");
+  await expect(capacity).toHaveValue("53687091201");
+  expect(await reserve.boundingBox()).toEqual(b);
+  const saveButton = button(page, "Save");
+  await saveButton.scrollIntoViewIfNeeded();
+  const before = await saveButton.boundingBox();
+  const bodyBefore = await page.locator(".page-body").boundingBox();
+  await page.screenshot({
+    path: test.info().outputPath("staging-idle.png"),
+    animations: "disabled",
+  });
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/save", async (route) => {
+    await gate;
+    await route.continue();
+  });
+  try {
+    await saveButton.click();
+    await expect(page.locator(".global-loading")).toBeVisible();
+    await expect(saveButton).toHaveAttribute("aria-busy", "true");
+    expect(await saveButton.boundingBox()).toEqual(before);
+    expect(await page.locator(".page-body").boundingBox()).toEqual(bodyBefore);
+    await page.screenshot({
+      path: test.info().outputPath("staging-loading.png"),
+      fullPage: false,
+    });
+  } finally {
+    release();
+  }
+  await expect(page.getByRole("status")).toHaveText("Saved");
+  await expect(page.locator(".global-loading")).toHaveCount(0);
+  expect(await page.locator(".page-body").boundingBox()).toEqual(bodyBefore);
+  await page.screenshot({
+    animations: "disabled",
+    path: test.info().outputPath("staging-saved.png"),
+    fullPage: false,
+  });
+  await page.unroute("**/api/save");
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({
+    path: test.info().outputPath("staging-top.png"),
+    animations: "disabled",
+    fullPage: true,
+  });
+});
+
+test("lifetime usage and safe system events in the real service", async ({
+  page,
+}) => {
+  await nav(page, "Overview");
+  await expect(page.locator(".usage-grid")).toContainText("0 B");
+  await nav(page, "System logs");
+  const logs = page.locator(".log-scroll");
+  await expect(logs).toContainText("Management service started");
+  await expect(logs).not.toContainText(credential);
+  await page.getByRole("button", { name: "Pause live", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Resume live", exact: true }),
+  ).toBeVisible();
+  await page.getByLabel("Level", { exact: true }).selectOption("ERROR");
+  await button(page, "Apply filters").click();
+  await expect(logs).toContainText("No matching events");
+  await page.getByLabel("Level", { exact: true }).selectOption("");
+  await button(page, "Apply filters").click();
+  await expect(logs).toContainText("Management service started");
+  const download = page.waitForEvent("download");
+  await button(page, "Export JSONL").click();
+  const exported = await download;
+  expect(exported.suggestedFilename()).toBe("televault-events.jsonl");
+  await page.screenshot({
+    animations: "disabled",
+    path: test.info().outputPath("system-logs.png"),
+    fullPage: true,
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+    .toBeLessThanOrEqual(390);
+  await page.screenshot({
+    animations: "disabled",
+    path: test.info().outputPath("system-logs-mobile.png"),
+    fullPage: true,
+  });
 });

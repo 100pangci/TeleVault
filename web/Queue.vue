@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch } from "vue";
+import { ref, computed, watch, onMounted, onUnmounted } from "vue";
 import {
   api,
   run,
@@ -11,7 +11,9 @@ import {
   bytes,
   type Task,
   message,
+  busy,
   confirmAction,
+  requestAllArchives,
 } from "./client";
 import {
   ChevronDown,
@@ -62,38 +64,37 @@ function options(state: string) {
       : [])
   );
 }
+let requestID = 0,
+  mounted = true;
 async function load(index: number) {
-  rows.value = await api("tasks/list", {
+  const request = ++requestID;
+  const result = await api<Task[]>("tasks/list", {
     State: filter.value,
     Offset: index * 100,
   });
+  if (!mounted || request !== requestID) return;
+  rows.value = result || [];
   page.value = index;
   loaded.value = true;
 }
+let refreshTimer: ReturnType<typeof setInterval>;
+onMounted(() => {
+  refreshTimer = setInterval(async () => {
+    if (busy.value || document.hidden) return;
+    try {
+      if (filter.value || page.value) await load(page.value);
+    } catch {
+      /* retain visible data */
+    }
+  }, 10000);
+});
+onUnmounted(() => {
+  mounted = false;
+  requestID++;
+  clearInterval(refreshTimer);
+});
 async function archiveAll() {
-  const title = t("全部归档", "Archive all", "全部歸檔");
-  if (
-    !(await confirmAction(
-      title,
-      t(
-        "请求所有已暂存任务归档（不限当前筛选和分页）。需要确认的挂载仍需主人批准，可在 Telegram 或存储目标页确认。",
-        "Request archiving for all staged tasks, across all filters and pages. Mounts that require confirmation still need approval in Telegram or Storage targets.",
-        "請求所有已暫存任務歸檔（不限目前篩選和分頁）。需要確認的掛載仍需擁有者批准，可在 Telegram 或儲存目標頁確認。",
-      ),
-    ))
-  )
-    return;
-  const result = await api<{ Tasks: number; Files: number; Targets: number }>(
-    "tasks/archive_all",
-  );
-  message.value = result.Tasks
-    ? t(
-        `已请求归档 ${result.Tasks} 个任务 · ${result.Files} 个文件`,
-        `Archive requested: ${result.Tasks} tasks · ${result.Files} files`,
-        `已請求歸檔 ${result.Tasks} 個任務 · ${result.Files} 個檔案`,
-      )
-    : t("暂无待归档任务", "No staged tasks to archive", "暫無待歸檔任務");
-  await load(page.value);
+  if (await requestAllArchives()) await load(page.value);
 }
 async function act(op: string, id = "") {
   if (
@@ -118,7 +119,7 @@ async function act(op: string, id = "") {
 }
 </script>
 <template>
-  <form class="row" @submit.prevent="run(() => act('submit'))">
+  <form class="row" @submit.prevent="run(() => act('submit'), $event)">
     <input
       required
       v-model.trim="link"
@@ -131,7 +132,11 @@ async function act(op: string, id = "") {
   </form>
   <div class="task-toolbar">
     <div class="row">
-      <select aria-label="Filter" v-model="filter" @change="run(() => load(0))">
+      <select
+        aria-label="Filter"
+        v-model="filter"
+        @change="run(() => load(0), $event)"
+      >
         <option value="">{{ t("全部状态", "All states", "全部狀態") }}</option>
         <option
           v-for="s in Object.keys(labels()).filter(
@@ -143,10 +148,10 @@ async function act(op: string, id = "") {
           {{ text(s) }}
         </option>
       </select>
-      <button class="tonal" @click="run(() => load(page))">
+      <button class="tonal" @click="run(() => load(page), $event)">
         <RefreshCw aria-hidden="true" />{{ t("刷新", "Refresh", "重新整理") }}
       </button>
-      <button class="tonal" type="button" @click="run(archiveAll)">
+      <button class="tonal" type="button" @click="run(archiveAll, $event)">
         <Archive aria-hidden="true" />{{
           t("全部归档", "Archive all", "全部歸檔")
         }}
@@ -182,7 +187,8 @@ async function act(op: string, id = "") {
       :key="j.id"
       class="task-entry"
       @toggle="
-        ($event.target as HTMLDetailsElement).open && run(() => detail(j.id))
+        ($event.target as HTMLDetailsElement).open &&
+        run(() => detail(j.id), $event)
       "
     >
       <summary class="task-summary">
@@ -232,7 +238,7 @@ async function act(op: string, id = "") {
             v-for="op in options(j.state)"
             :key="op"
             :class="['cancel', 'clean'].includes(op) ? 'danger' : 'tonal'"
-            @click="run(() => act(op, j.id))"
+            @click="run(() => act(op, j.id), $event)"
           >
             {{ text(op) }}
           </button>
@@ -244,7 +250,7 @@ async function act(op: string, id = "") {
     <button
       class="outlined"
       :disabled="page === 0"
-      @click="run(() => load(page - 1))"
+      @click="run(() => load(page - 1), $event)"
     >
       <ChevronLeft aria-hidden="true" />{{ t("上一页", "Previous", "上一頁") }}
     </button>
@@ -252,7 +258,7 @@ async function act(op: string, id = "") {
     <button
       class="outlined"
       :disabled="shown?.length !== 100"
-      @click="run(() => load(page + 1))"
+      @click="run(() => load(page + 1), $event)"
     >
       {{ t("下一页", "Next", "下一頁") }}<ChevronRight aria-hidden="true" />
     </button>

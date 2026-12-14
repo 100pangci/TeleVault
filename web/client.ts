@@ -1,4 +1,4 @@
-import { ref } from "vue";
+import { ref, watch } from "vue";
 export const lang = ref(
   localStorage.getItem("language") ||
     (navigator.language.startsWith("zh")
@@ -31,9 +31,29 @@ export async function api<T = any>(
   if (!r.ok) throw Error((await r.text()).trim());
   return r.json();
 }
-export async function run(fn: () => Promise<unknown>) {
-  if (busy.value) return;
-  busy.value = true;
+export const loadingVisible = ref(false);
+let timer: ReturnType<typeof setTimeout>;
+watch(busy, (value) => {
+  clearTimeout(timer);
+  if (value)
+    timer = setTimeout(() => {
+      loadingVisible.value = true;
+    }, 180);
+  else loadingVisible.value = false;
+});
+let running = 0;
+export async function run(fn: () => Promise<unknown>, event?: Event) {
+  const control =
+    event?.type === "submit"
+      ? (event as SubmitEvent).submitter
+      : event?.currentTarget;
+  const button = control instanceof HTMLButtonElement ? control : undefined;
+  if (button?.dataset.pending) return;
+  if (button) {
+    button.dataset.pending = "true";
+    button.setAttribute("aria-busy", "true");
+  }
+  busy.value = ++running > 0;
   message.value = "";
   failure.value = "";
   try {
@@ -41,7 +61,11 @@ export async function run(fn: () => Promise<unknown>) {
   } catch (err) {
     failure.value = (err as Error).message;
   } finally {
-    busy.value = false;
+    if (button) {
+      delete button.dataset.pending;
+      button.removeAttribute("aria-busy");
+    }
+    busy.value = --running > 0;
   }
 }
 export function bytes(n?: number) {
@@ -121,6 +145,7 @@ export interface StorageView {
   Status: Record<string, StorageStatus>;
   Requests: StorageRequest[];
   Files: StorageFile[];
+  MinFreeExact?: Record<string, string>;
 }
 export const strategyLabel = (s: string) =>
   (
@@ -288,7 +313,7 @@ export function taskErrorText(code?: string) {
 export const confirmation = ref<{ title: string; description: string }>();
 let settleConfirmation: ((value: boolean) => void) | undefined;
 export function confirmAction(title: string, description: string) {
-  resolveConfirmation(false);
+  if (confirmation.value) return Promise.resolve(false);
   return new Promise<boolean>((resolve) => {
     settleConfirmation = resolve;
     confirmation.value = { title, description };
@@ -308,6 +333,8 @@ export interface ConfigView {
   Stages: string[];
   CanRollback: boolean;
   Enabled: boolean;
+  MaxBytesExact?: string;
+  ReserveBytesExact?: string;
 }
 export interface ProxyNode {
   ID: string;
@@ -336,10 +363,58 @@ export interface Snapshot {
   TDL?: string;
   Error?: string;
   Storage?: StorageView;
+  Subscriptions?: { Enabled: number; LastUpdate: number };
   ArchiveProgress?: {
     Target: string;
     Name: string;
     Size: number;
     Copied: number;
   };
+}
+
+export interface Totals {
+  DownloadBytes: string;
+  DownloadFiles: string;
+  ArchiveBytes: string;
+  ArchiveFiles: string;
+}
+export interface LogEvent {
+  ID: number;
+  Timestamp: string;
+  Level: string;
+  Module: string;
+  Event: string;
+  Message: string;
+  TaskID?: string;
+}
+export interface LogPage {
+  Entries: LogEvent[];
+  Cursor: number;
+  More: boolean;
+}
+
+export async function requestAllArchives() {
+  const title = t("全部归档", "Archive all", "全部歸檔");
+  if (
+    !(await confirmAction(
+      title,
+      t(
+        "请求所有已暂存任务归档（不限当前筛选和分页）。需要确认的挂载仍需主人批准，可在 Telegram 或存储目标页确认。",
+        "Request archiving for all staged tasks, across all filters and pages. Mounts that require confirmation still need approval in Telegram or Storage targets.",
+        "請求所有已暫存任務歸檔（不限目前篩選和分頁）。需要確認的掛載仍需擁有者批准，可在 Telegram 或儲存目標頁確認。",
+      ),
+    ))
+  )
+    return false;
+  const result = await api<{ Tasks: number; Files: number; Targets: number }>(
+    "tasks/archive_all",
+  );
+  message.value = result.Tasks
+    ? t(
+        `已请求归档 ${result.Tasks} 个任务 · ${result.Files} 个文件`,
+        `Archive requested: ${result.Tasks} tasks · ${result.Files} files`,
+        `已請求歸檔 ${result.Tasks} 個任務 · ${result.Files} 個檔案`,
+      )
+    : t("暂无待归档任务", "No staged tasks to archive", "暫無待歸檔任務");
+  return true;
 }

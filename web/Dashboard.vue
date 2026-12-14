@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref, onMounted, onUnmounted } from "vue";
 import {
   Settings2,
   Download,
@@ -10,6 +10,10 @@ import {
 } from "lucide-vue-next";
 import {
   t,
+  api,
+  type Totals,
+  type LogPage,
+  type LogEvent,
   text,
   bytes,
   strategyLabel,
@@ -19,6 +23,8 @@ import {
   type Snapshot,
   type LoginView,
 } from "./client";
+import { formatTotal } from "./capacity";
+import { logMessage } from "./log-labels";
 import MetricCard from "./MetricCard.vue";
 import ProgressBar from "./ProgressBar.vue";
 import StatusBadge from "./StatusBadge.vue";
@@ -29,6 +35,37 @@ const props = defineProps<{
   serviceText: string;
   steps: string[];
 }>();
+const totals = ref<Totals>();
+const recentEvents = ref<LogEvent[]>([]);
+let timer: ReturnType<typeof setInterval>,
+  activePage = true,
+  reading = false;
+async function refreshOverview() {
+  if (reading || document.hidden) return;
+  reading = true;
+  try {
+    const v = await api<Totals>("totals");
+    if (activePage) totals.value = v;
+  } catch {
+    // Keep the last known totals on transient refresh errors. An initial failure remains unknown.
+  }
+  try {
+    const v = await api<LogPage>("logs", { Log: { Limit: 5 } });
+    if (activePage) recentEvents.value = v.Entries.reverse();
+  } catch {
+    /* temporary failure: retain previous safe events */
+  } finally {
+    reading = false;
+  }
+}
+onMounted(() => {
+  void refreshOverview();
+  timer = setInterval(refreshOverview, 30000);
+});
+onUnmounted(() => {
+  activePage = false;
+  clearInterval(timer);
+});
 const emit = defineEmits<{ navigate: [page: number] }>();
 const navigate = (page: number) => emit("navigate", page);
 const login = computed<LoginView>(() => props.live.Login || {});
@@ -91,6 +128,48 @@ const metrics = computed(
         :featured="i === 0"
       />
     </div>
+    <section class="usage-section">
+      <div class="section-heading">
+        <h2>{{ t("累计使用", "Lifetime usage", "累計使用") }}</h2>
+        <p>
+          {{
+            t(
+              "根据已验证的历史文件记录计算。",
+              "Calculated from verified historical file records.",
+              "根據已驗證的歷史檔案記錄計算。",
+            )
+          }}
+        </p>
+      </div>
+      <div class="usage-grid">
+        <article class="usage-metric">
+          <Download aria-hidden="true" />
+          <div>
+            <small>{{ t("累计下载", "Downloaded", "累計下載") }}</small>
+            <div class="metric-value">
+              {{ formatTotal(totals?.DownloadBytes) }}
+            </div>
+            <strong
+              >{{ totals?.DownloadFiles ?? "—" }}
+              {{ t("个文件", "files", "個檔案") }}</strong
+            >
+          </div>
+        </article>
+        <article class="usage-metric">
+          <Archive aria-hidden="true" />
+          <div>
+            <small>{{ t("累计归档", "Archived", "累計歸檔") }}</small>
+            <div class="metric-value">
+              {{ formatTotal(totals?.ArchiveBytes) }}
+            </div>
+            <strong
+              >{{ totals?.ArchiveFiles ?? "—" }}
+              {{ t("个文件", "files", "個檔案") }}</strong
+            >
+          </div>
+        </article>
+      </div>
+    </section>
     <div class="dashboard-columns">
       <section class="panel">
         <div class="row">
@@ -109,6 +188,18 @@ const metrics = computed(
           {{ live.Files ?? "—" }} {{ t("个文件", "files", "個檔案") }} ·
           {{ bytes(live.Free) }} {{ t("可用", "free", "可用") }}
         </p>
+        <article v-if="live.ArchiveProgress" class="archive-live">
+          <div class="row">
+            <strong>{{ live.ArchiveProgress.Name }}</strong><small>{{
+              live.ArchiveProgress.Target
+            }}</small>
+          </div>
+          <ProgressBar
+            :value="live.ArchiveProgress.Copied"
+            :max="live.ArchiveProgress.Size"
+            :label="t('归档进度', 'Archive progress', '歸檔進度')"
+          />
+        </article>
         <div class="row">
           <h3>{{ steps[8] }}</h3>
           <span class="spacer"></span
@@ -234,6 +325,35 @@ const metrics = computed(
           <strong>{{ j.source.peer }}</strong>
           <p class="problem">{{ taskErrorText(j.error) }}</p>
         </article>
+      </section>
+      <section class="panel dashboard-events">
+        <div class="row">
+          <h2>{{ t("最近事件", "Recent events", "最近事件") }}</h2>
+          <span class="spacer" /><button class="plain" @click="navigate(12)">
+            {{ t("系统日志", "System logs", "系統日誌") }}
+          </button>
+        </div>
+        <EmptyState
+          v-if="!recentEvents.length"
+          :title="t('暂无事件', 'No events available', '暫無事件')"
+        />
+        <div v-for="e in recentEvents" :key="e.ID" class="data-row">
+          <div>
+            <strong>{{ logMessage(e) }}</strong><small>{{
+              new Date(e.Timestamp).toLocaleString()
+            }}</small>
+          </div>
+          <StatusBadge
+            :tone="
+              e.Level === 'ERROR'
+                ? 'error'
+                : e.Level === 'WARN'
+                  ? 'warning'
+                  : 'neutral'
+            "
+            >{{ e.Level }}</StatusBadge
+          >
+        </div>
       </section>
     </div>
   </section>

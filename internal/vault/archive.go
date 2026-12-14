@@ -180,6 +180,7 @@ func (s *service) authorize(ctx context.Context, t storage.Target, st storage.St
 		if e = s.replaceArchiveRequest(ctx, c, next); e != nil {
 			return e
 		}
+		s.eventsLog.emit("archive_request", "")
 		c = next
 	}
 	if c.State == "approved" {
@@ -239,7 +240,18 @@ func (s *service) decide(ctx context.Context, op, id string) error {
 	if _, e = tx.Exec(`UPDATE jobs SET due=0 WHERE backend=? AND state='WAITING_FOR_VOLUME'`, name); e != nil {
 		return e
 	}
-	return tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return e
+	}
+	switch op {
+	case "storage_confirm":
+		s.eventsLog.emit("archive_confirm", "")
+	case "storage_decline":
+		s.eventsLog.emit("archive_decline", "")
+	case "storage_retry":
+		s.eventsLog.emit("archive_retry", "")
+	}
+	return nil
 }
 func (s *service) commitFile(ctx context.Context, r storage.Request) error {
 	s.archiveMu.RLock()
@@ -308,6 +320,7 @@ func (s *service) writeFile(ctx context.Context, t storage.Target, identity stri
 	if e = tx.Commit(); e != nil {
 		return e
 	}
+	s.eventsLog.emit("archive_receipt", r.Task)
 	if t.Strategy == storage.StrategyMountConfirm && len(b) == 0 {
 		s.archiveBatchComplete(ctx, t.Name)
 	}

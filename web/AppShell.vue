@@ -82,7 +82,7 @@ function navigate(n: number) {
             run(async () => {
               await api('logout');
               csrf = '';
-            })
+            }, $event)
           "
         >
           <LogOut aria-hidden="true" />
@@ -90,14 +90,17 @@ function navigate(n: number) {
       </div>
     </header>
     <template v-if="authenticated">
-      <button
-        v-if="drawer"
-        class="drawer-scrim"
-        :aria-label="t('关闭导航', 'Close navigation', '關閉導覽')"
-        @click="toggleDrawer"
-      ></button>
+      <Transition name="fade"
+        ><button
+          v-if="drawer"
+          class="drawer-scrim"
+          :aria-label="t('关闭导航', 'Close navigation', '關閉導覽')"
+          @click="toggleDrawer"
+        ></button
+      ></Transition>
       <nav
         ref="nav"
+        :inert="(mobile && !drawer) || undefined"
         id="navigation"
         class="sidebar"
         :class="{ 'drawer-open': drawer }"

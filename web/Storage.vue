@@ -8,6 +8,7 @@ import {
   ListChecks,
   FileBox,
 } from "lucide-vue-next";
+import CapacityField from "./CapacityField.vue";
 import StatusBadge from "./StatusBadge.vue";
 import ProgressBar from "./ProgressBar.vue";
 import EmptyState from "./EmptyState.vue";
@@ -22,6 +23,7 @@ import {
   busy,
   strategyLabel,
   requestLabel,
+  requestAllArchives,
   type StorageStatus,
   type StorageTarget,
   type StorageStrategy,
@@ -273,6 +275,8 @@ function mountLabel(name: string) {
     c = target(name);
   if (!s) return t("等待检测", "Awaiting probe", "等待偵測");
   if (s.Ready) return t("就绪", "Ready", "就緒");
+  if (c && s.Identity && s.Free < c.MinFree)
+    return t("空间不足", "Insufficient space", "空間不足");
   if (c && isMount(c.Strategy) && !s.FSType)
     return t("未验证挂载", "Mount not verified", "未驗證掛載");
   if (c && isMount(c.Strategy) && s.Device && s.Device !== c.Device)
@@ -322,7 +326,7 @@ watch(
         <Plus aria-hidden="true" />{{
           t("添加目标", "Add target", "新增目標")
         }}</button
-      ><button class="tonal" @click="run(refresh)">
+      ><button class="tonal" @click="run(refresh, $event)">
         <RefreshCw aria-hidden="true" />{{ t("刷新", "Refresh", "重新整理") }}
       </button>
     </div>
@@ -393,25 +397,16 @@ watch(
           >{{ t("文件系统", "Filesystem", "檔案系統")
           }}<input v-model.trim="item.FSType" placeholder="ext4" required
         /></label>
-        <label
-          >{{
-            t(
-              "最低可用空间（字节）",
-              "Minimum free space (bytes)",
-              "最低可用空間（位元組）",
-            )
-          }}<input
-            type="number"
-            min="0"
-            step="1"
-            v-model.number="item.MinFree"
-          /><small>{{ bytes(item.MinFree) }}</small></label
-        >
+        <CapacityField
+          :label="t('最低可用空间', 'Minimum free space', '最低可用空間')"
+          v-model="item.MinFree"
+          :exact="view?.MinFreeExact?.[item.Name]"
+        />
       </div>
       <p class="problem" v-for="issue in errors[i]" :key="issue">{{ issue }}</p>
     </article>
     <div class="row">
-      <button :disabled="!canSave" @click="run(save)">
+      <button :disabled="!canSave" @click="run(save, $event)">
         {{ t("保存目标", "Save targets", "儲存目標設定") }}</button><small
         v-if="dirty"
         >{{ t("有未保存的更改", "Unsaved changes", "有未儲存的變更") }}</small
@@ -490,6 +485,19 @@ watch(
         >{{ requests.filter((r) => r.State === "pending").length }}
         {{ t("待审批", "pending", "待審批") }}</span
       >
+      <span class="spacer" />
+      <button
+        class="tonal"
+        @click="
+          run(async () => {
+            if (await requestAllArchives()) await refresh();
+          }, $event)
+        "
+      >
+        <Archive aria-hidden="true" />{{
+          t("全部归档", "Archive all", "全部歸檔")
+        }}
+      </button>
     </div>
     <EmptyState
       v-if="!requests.length"
@@ -515,16 +523,19 @@ watch(
         {{ bytes(request.Free) }}
       </p>
       <div class="row" v-if="request.State === 'pending'">
-        <button @click="run(() => decide('confirm', request.ID))">
+        <button @click="run(() => decide('confirm', request.ID), $event)">
           {{ t("批准", "Confirm", "批准") }}</button><button
           class="danger"
-          @click="run(() => decide('decline', request.ID))"
+          @click="run(() => decide('decline', request.ID), $event)"
         >
           {{ t("拒绝", "Decline", "拒絕") }}
         </button>
       </div>
       <div class="row" v-else-if="request.State === 'declined'">
-        <button class="tonal" @click="run(() => decide('retry', request.ID))">
+        <button
+          class="tonal"
+          @click="run(() => decide('retry', request.ID), $event)"
+        >
           {{ t("重试", "Retry", "重試") }}
         </button>
       </div>

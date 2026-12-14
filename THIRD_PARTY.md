@@ -148,3 +148,7 @@ bash scripts/fetch-tdl.sh /tmp/televault-tdl
 image build adds the pinned tdl license, the upstream v2rayN license, and the
 source-offer files described above. Release archives include `LICENSE`,
 `THIRD_PARTY.md`, `licenses.md`, `go-licenses.tar.gz` and `SHA256SUMS`.
+
+The WebUI observability and motion updates use the existing Vue, Beer CSS and
+Lucide dependencies and standard Go/TypeScript/browser APIs. No additional
+third-party runtime, assets, fonts or animation libraries are introduced.

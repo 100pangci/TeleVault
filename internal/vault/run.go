@@ -131,7 +131,7 @@ func (c verifiedBotClient) Do(r *http.Request) (*http.Response, error) {
 	return c.s.http.Do(r)
 }
 func (s *service) prepareBot(token string) error {
-	b, e := bot.New(token, bot.WithSkipGetMe(), bot.WithHTTPClient(30*time.Second, verifiedBotClient{s}), bot.WithNotAsyncHandlers(), bot.WithDefaultHandler(s.handle), bot.WithErrorsHandler(func(error) { slog.Warn("bot polling failed") }))
+	b, e := bot.New(token, bot.WithSkipGetMe(), bot.WithHTTPClient(30*time.Second, verifiedBotClient{s}), bot.WithNotAsyncHandlers(), bot.WithDefaultHandler(s.handle), bot.WithErrorsHandler(func(error) { slog.Warn("bot polling failed"); s.eventsLog.limited("bot_error", "") }))
 	if e != nil {
 		return errors.New("bot initialization failed")
 	}
@@ -151,9 +151,11 @@ func (s *service) runBot(ctx context.Context, v string, ready func(string)) erro
 			if err == nil {
 				s.username = me.Username
 				ready(me.Username)
+				s.eventsLog.emit("bot_ready", "")
 				break
 			}
 			slog.Warn("check bot token or proxy")
+			s.eventsLog.limited("bot_error", "")
 		}
 		wait(ctx, 5*time.Second)
 	}

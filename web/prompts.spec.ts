@@ -37,6 +37,7 @@ for (const mode of ["code", "qr"])
       if (mode === "qr") {
         await expect(page.getByAltText("Telegram QR")).toBeVisible();
         await page.screenshot({
+          animations: "disabled",
           path: test.info().outputPath("telegram-qr.png"),
           fullPage: true,
         });
@@ -52,6 +53,7 @@ for (const mode of ["code", "qr"])
         await expect(page.getByLabel(name)).toBeVisible();
         if (name === "Phone with country code")
           await page.screenshot({
+            animations: "disabled",
             path: test.info().outputPath("telegram-phone.png"),
             fullPage: true,
           });

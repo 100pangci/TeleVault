@@ -83,3 +83,24 @@ See [automated and live acceptance checks](docs/acceptance.md).
 startup logs when creating the administrator. See the setup-token section in
 [deployment](docs/deployment.md) for secret-file and recovery instructions.
 Protect the token and logs as credentials.
+
+### WebUI observability
+
+The overview shows lifetime downloaded and archived bytes and file counts. These
+are derived from committed `files` rows and verified archive receipts, including
+cleaned historical files, rather than network traffic. Totals refresh at most
+every 30 seconds; data that predates retained database records cannot be recovered.
+
+The **System logs** page offers level/module/time filters, event-code/English
+message/task-ID search, cursor-based history and live following, and JSONL export.
+The management service writes an allowlisted event catalog to `/data/logs/`:
+up to five 2 MiB segments (10 MiB total). Events survive container restarts.
+These logs intentionally exclude raw child output, credentials, subscription URLs,
+file names and initialization tokens. Existing container logs are unchanged.
+Both event queries and exports require an authenticated administrator and the
+existing Host/CSRF checks. No extra service, socket mount, runtime or network access
+is required. Preserve the data directory when migrating or backing up the service.
+
+Capacity fields can be edited in B/KiB/MiB/GiB/TiB without rounding their byte
+values. Values outside JavaScript's safe integer range are displayed exactly
+but must be reduced to the supported editing range before saving through the UI.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"televault/internal/proxy"
 	"time"
 )
 
@@ -110,6 +111,8 @@ func (m *management) observe() {
 		ctx, cancel := context.WithTimeout(m.ctx, 18*time.Second)
 		v, _ := s.Version(ctx)
 		var summary proxySummary
+		var subscriptions proxy.SubscriptionStatus
+		var subscriptionOK bool
 		if key != "" {
 			// Configure legacy subscriptions only while this is still the active
 			// management client, serialized with manual proxy mutations.
@@ -122,6 +125,10 @@ func (m *management) observe() {
 				m.mu.Unlock()
 			}
 			summary = s.proxySummary(ctx)
+			if status, err := s.api.SubscriptionStatus(ctx); err == nil {
+				subscriptions = status
+				subscriptionOK = true
+			}
 		}
 		cancel()
 		m.mu.Lock()
@@ -129,6 +136,12 @@ func (m *management) observe() {
 			m.info["TDL"] = v
 			if revision == m.proxyRevision {
 				m.info["Proxy"] = summary
+				if subscriptionOK {
+					if old, ok := m.info["Subscriptions"].(proxy.SubscriptionStatus); ok && old.LastUpdate > 0 && subscriptions.LastUpdate > old.LastUpdate {
+						m.eventsLog.emit("proxy_auto_refresh", "")
+					}
+					m.info["Subscriptions"] = subscriptions
+				}
 			}
 		}
 		m.mu.Unlock()

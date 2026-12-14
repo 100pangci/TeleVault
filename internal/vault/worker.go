@@ -21,6 +21,7 @@ import (
 )
 
 type service struct {
+	eventsLog            *eventStore
 	archiveMu            sync.RWMutex      // exclude target edits during decisions and writes
 	promptMu             sync.Mutex        // serialize archive prompt delivery, handoff and cleanup
 	archivePreviewText   map[string]string // guarded by promptMu
@@ -62,9 +63,16 @@ func (s *service) health(ctx context.Context) error {
 func (s *service) monitor(ctx context.Context) {
 	for ctx.Err() == nil {
 		if s.health(ctx) != nil {
+			if s.online.Load() {
+				s.eventsLog.emit("proxy_offline", "")
+			} else {
+				s.eventsLog.limited("proxy_offline", "")
+			}
 			s.offline()
 		} else {
-			s.online.Store(true)
+			if !s.online.Swap(true) {
+				s.eventsLog.emit("proxy_online", "")
+			}
 		}
 		wait(ctx, 15*time.Second)
 	}
@@ -284,6 +292,7 @@ func (s *service) downloads(ctx context.Context) {
 		if err != nil || fresh.State != StateResolving || !s.online.Load() {
 			cancel()
 		}
+		s.eventsLog.limited("download_start", j.ID)
 		e = s.process(run, j)
 		interrupted := run.Err() != nil || errors.Is(e, errStateChanged)
 		cancel()
@@ -291,8 +300,16 @@ func (s *service) downloads(ctx context.Context) {
 		s.stop = nil
 		s.current = ""
 		s.mu.Unlock()
+		if e == nil {
+			s.eventsLog.emit("download_complete", j.ID)
+		}
 		if e != nil {
 			state, attempts, delay, code := failure(j, e, interrupted)
+			if state == StateFailed {
+				s.eventsLog.emit("download_error", j.ID)
+			} else if state == StateRetryWait {
+				s.eventsLog.limited("download_retry", j.ID)
+			}
 			if _, err = s.q.Exec(`UPDATE jobs SET state=?,attempts=?,due=unixepoch()+?,error=?,speed=0,updated=unixepoch() WHERE id=? AND state IN ('RESOLVING','DOWNLOADING')`, string(state), attempts, delay, string(code), j.ID); err != nil {
 				slog.Error("task transition failed")
 			}
@@ -409,6 +426,9 @@ func (s *service) archives(ctx context.Context) {
 // Persist the archive wait reason without changing the existing task state
 // or retry schedule. Notify only when the reason changes or archiving succeeds.
 func (s *service) archiveJob(ctx context.Context, j job) {
+	if j.Error == "" {
+		s.eventsLog.limited("archive_start", j.ID)
+	}
 	if e := s.archive(ctx, j); e != nil && ctx.Err() == nil {
 		code := ErrorCodeOf(e)
 		if code == CodeInternal || code == CodeInvalid {
@@ -418,6 +438,13 @@ func (s *service) archiveJob(ctx context.Context, j job) {
 		if code == j.Error {
 			return
 		}
+		if code == "confirm" || code == "declined" {
+			s.eventsLog.emit("archive_wait", j.ID)
+		} else {
+			s.eventsLog.limited("archive_error", j.ID)
+		}
+	} else if e == nil {
+		s.eventsLog.emit("archive_complete", j.ID)
 	}
 	s.notify(ctx, j)
 }

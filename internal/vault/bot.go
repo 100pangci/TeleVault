@@ -70,6 +70,7 @@ func (s *service) submit(ctx context.Context, user int64, src Source, confirm bo
 		ReplyMarkup: buttons(j, lang),
 	})
 	if e != nil {
+		s.eventsLog.limited("notification_error", j.ID)
 		return nil // the durable task remains available in /tasks
 	}
 	if _, e = s.q.Exec(`UPDATE jobs SET msg=? WHERE id=?`, m.ID, j.ID); e != nil {
@@ -107,6 +108,9 @@ func (s *service) notify(ctx context.Context, j job) {
 		Text:        describe(taskFrom(j, nil, 0, 0, 0), lang, false),
 		ReplyMarkup: markup,
 	})
+	if err != nil && !telegramBadRequest(err, "message is not modified") {
+		s.eventsLog.limited("notification_error", j.ID)
+	}
 	if telegramBadRequest(err, "message to edit not found") {
 		// If the user removed the status card, a subsequent submission can
 		// recreate it without replacing the underlying task.

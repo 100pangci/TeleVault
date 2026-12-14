@@ -32,6 +32,8 @@ type management struct {
 	info            map[string]any
 	storageRevision uint64
 	proxyRevision   uint64
+	eventsLog       *eventStore
+	totalsCache     totalsCache
 }
 
 func Serve(ctx context.Context, path string) error {
@@ -56,6 +58,9 @@ func Serve(ctx context.Context, path string) error {
 	if e = m.load(); e != nil {
 		return e
 	}
+	m.eventsLog = newEventStore(c.Data)
+	m.eventsLog.emit("service_start", "")
+	defer m.eventsLog.emit("service_stop", "")
 	m.rebuild()
 	go m.observe()
 	go m.observeStorage()
@@ -101,13 +106,16 @@ func (m *management) rebuild() {
 	p := m.state.Current
 	c := m.config(p)
 	key, token := m.secrets(p)
-	s := &service{Config: c, http: c.httpClient(), api: proxy.New(c.WebAPI, key)}
+	s := &service{Config: c, http: c.httpClient(), api: proxy.New(c.WebAPI, key), eventsLog: m.eventsLog}
+	m.totalsCache = totalsCache{}
+	m.loginFlow.eventsLog = m.eventsLog
 	m.s = s
 	m.info = map[string]any{}
 	m.loginFlow.manager, _ = NewLoginManager(c, WithDataLock(false))
 	q, e := openDB(filepath.Join(c.Data, "tasks.db"))
 	if e != nil {
 		m.info["Error"] = "database"
+		m.eventsLog.emit("database_error", "")
 		return
 	}
 	s.q = q
@@ -138,7 +146,7 @@ func (m *management) view() map[string]any {
 	k, t := m.secrets(p)
 	p.Key = ""
 	p.Token = ""
-	return map[string]any{"Settings": p, "HasKey": k != "", "HasToken": t != "", "Stages": m.stages, "CanRollback": m.state.Previous != nil, "Enabled": m.state.Enabled}
+	return map[string]any{"Settings": p, "MaxBytesExact": fmt.Sprint(p.MaxBytes), "ReserveBytesExact": fmt.Sprint(p.ReserveBytes), "HasKey": k != "", "HasToken": t != "", "Stages": m.stages, "CanRollback": m.state.Previous != nil, "Enabled": m.state.Enabled}
 }
 
 type archiveProgress struct {

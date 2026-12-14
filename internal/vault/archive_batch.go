@@ -65,6 +65,7 @@ func (s *service) archiveAll(ctx context.Context, user int64) (archiveAllResult,
 		return out, err
 	}
 	clear(s.archivePreviewText)
+	s.eventsLog.emit("archive_all", "")
 	return out, nil
 }
 

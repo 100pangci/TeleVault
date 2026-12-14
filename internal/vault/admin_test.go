@@ -18,6 +18,8 @@ func TestAdminBoundary(t *testing.T) {
 	m := &management{base: defaults(""), ctx: t.Context()}
 	must(t, m.initAuth())
 	must(t, m.load())
+	m.eventsLog = newEventStore(m.base.Data)
+	m.eventsLog.emit("service_start", "")
 	m.rebuild()
 	defer m.shutdown()
 	h := m.handler()
@@ -41,6 +43,9 @@ func TestAdminBoundary(t *testing.T) {
 		return w
 	}
 	post("config", input{}, 401)
+	post("logs", input{}, 401)
+	post("logs/export", input{}, 401)
+	post("totals", input{}, 401)
 	pass := rand.Text()
 	post("login", map[string]any{"Create": true, "Password": pass}, 403)
 	token := m.auth.setupToken
@@ -69,6 +74,8 @@ func TestAdminBoundary(t *testing.T) {
 		t.Fatal("plaintext credential")
 	}
 	post("config", input{}, 403)
+	post("logs", input{}, 403)
+	post("logs/export", input{}, 403)
 	var s session
 	must(t, json.Unmarshal(w.Body.Bytes(), &s))
 	csrf = s.CSRF
@@ -81,6 +88,15 @@ func TestAdminBoundary(t *testing.T) {
 		t.Fatal("configuration exposed credentials")
 	}
 	post("save", input{Settings: p}, 400)
+	logResponse := post("logs/export", input{}, 200)
+	for _, secret := range []string{p.Key, p.Token, pass, token, csrf} {
+		if strings.Contains(logResponse.Body.String(), secret) {
+			t.Fatal("secret exposed")
+		}
+	}
+	post("logs", input{Log: logQuery{Limit: 201}}, 400)
+	post("logs", map[string]any{"Log": map[string]string{"Path": "../../setup-token"}}, 400)
+	post("totals", input{}, 200)
 	reloaded := &management{base: m.base}
 	must(t, reloaded.load())
 	if reloaded.state.Current.Step != 3 || reloaded.state.Current.Token != p.Token {

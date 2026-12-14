@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strconv"
 	"televault/internal/storage"
 	"time"
 )
@@ -18,11 +19,39 @@ func (m *management) observeStorage() {
 		report, e := s.storageView()
 		m.mu.Lock()
 		if e == nil && s == m.s && revision == m.storageRevision {
+			old, _ := m.info["Storage"].(storageReport)
+			for _, t := range report.Targets {
+				st := report.Status[t.Name]
+				prev, ok := old.Status[t.Name]
+				code := storageEvent(t, st)
+				if !ok || code != storageEvent(t, prev) {
+					m.eventsLog.limited(code, "")
+				}
+			}
 			m.info["Storage"] = report
 		}
 		m.mu.Unlock()
 		wait(m.ctx, 5*time.Second)
 	}
+}
+
+func storageEvent(t storage.Target, st storage.Status) string {
+	if st.Ready {
+		return "storage_ready"
+	}
+	if t.Strategy != "direct" && st.FSType == "" {
+		return "storage_unmounted"
+	}
+	if t.Device != "" && st.Device != "" && st.Device != t.Device {
+		return "storage_device"
+	}
+	if t.FSType != "" && st.FSType != "" && st.FSType != t.FSType {
+		return "storage_filesystem"
+	}
+	if st.Identity != "" && st.Free < t.MinFree {
+		return "storage_space"
+	}
+	return "storage_unavailable"
 }
 
 type archiveFile struct {
@@ -31,10 +60,11 @@ type archiveFile struct {
 	Size, Updated       int64
 }
 type storageReport struct {
-	Targets  []storage.Target
-	Status   map[string]storage.Status
-	Requests []confirmation
-	Files    []archiveFile
+	Targets      []storage.Target
+	Status       map[string]storage.Status
+	Requests     []confirmation
+	Files        []archiveFile
+	MinFreeExact map[string]string
 }
 
 func (s *service) storageView() (storageReport, error) {
@@ -44,7 +74,9 @@ func (s *service) storageView() (storageReport, error) {
 		return v, e
 	}
 	v.Targets = ts
+	v.MinFreeExact = make(map[string]string, len(ts))
 	for _, t := range ts {
+		v.MinFreeExact[t.Name] = strconv.FormatInt(t.MinFree, 10)
 		st := s.probe(t)
 		v.Status[t.Name] = st
 		if t.Strategy != "mount_confirm" {

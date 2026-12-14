@@ -316,6 +316,7 @@ func (s *service) Submit(ctx context.Context, user int64, src Source, confirm bo
 	if current, err := s.q.get(j.ID); err == nil {
 		j = current
 	}
+	s.eventsLog.limited("task_received", j.ID)
 	return taskFrom(j, nil, 0, 0, 0), nil
 }
 
@@ -341,6 +342,14 @@ func (s *service) Control(ctx context.Context, user int64, id string, action Tas
 				return Task{}, err
 			}
 		}
+	}
+	switch action {
+	case ActionPause:
+		s.eventsLog.emit("download_pause", id)
+	case ActionResume, ActionRetry:
+		s.eventsLog.emit("download_resume", id)
+	case ActionCancel:
+		s.eventsLog.emit("download_cancel", id)
 	}
 	if action == ActionPause || action == ActionCancel {
 		s.interrupt(id)

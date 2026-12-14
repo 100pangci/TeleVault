@@ -76,6 +76,7 @@ test("storage state, files and multilingual labels", async ({ page }) => {
     page.getByTestId("file").filter({ hasText: "long-file-".repeat(20) }),
   ).toBeVisible();
   await page.screenshot({
+    animations: "disabled",
     path: test.info().outputPath("storage-archive.png"),
     fullPage: true,
   });
@@ -250,4 +251,32 @@ test("archive all operates across task filters without approving mounts", async 
   await expect(
     page.getByTestId("request").filter({ hasText: "req-pending" }),
   ).toContainText("Pending");
+});
+
+test("historical usage and paginated event history", async ({ page }) => {
+  await nav(page, "Overview");
+  await expect(page.locator(".usage-metric").first()).toContainText("5.0 MiB");
+  await expect(page.locator(".usage-metric").last()).toContainText("2.0 MiB");
+  await nav(page, "System logs");
+  await expect(page.locator(".log-entry")).toHaveCount(100);
+  const scroller = page.locator(".log-scroll");
+  await scroller.evaluate((e) => (e.scrollTop = 0));
+  const session = await (await page.request.get(url + "/api/session")).json();
+  const response = await page.request.post(url + "/api/tasks/archive_all", {
+    data: {},
+    headers: { "X-CSRF": session.CSRF },
+  });
+  expect(response.ok()).toBe(true);
+  await expect(page.getByRole("button", { name: "Resume live" })).toBeVisible({
+    timeout: 10000,
+  });
+  expect(await scroller.evaluate((e) => e.scrollTop)).toBe(0);
+  await page.getByRole("button", { name: "Resume live" }).click();
+  await expect(scroller).toContainText("Bulk archive requested");
+  await page.getByRole("button", { name: "Load older events" }).click();
+  await expect(page.locator(".log-entry")).toHaveCount(124);
+  await expect(page.getByRole("button", { name: "Resume live" })).toBeVisible();
+  await expect(page.locator(".log-scroll")).toContainText(
+    "Management service started",
+  );
 });

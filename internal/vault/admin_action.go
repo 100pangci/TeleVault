@@ -17,11 +17,21 @@ type input struct {
 	Offset           int
 	Settings         settings
 	Targets          []storage.Target
+	Log              logQuery
 }
 
 func (m *management) action(w http.ResponseWriter, r *http.Request) {
 	var in input
 	if !decode(w, r, &in) {
+		return
+	}
+	if r.URL.Path == "/api/logs" || r.URL.Path == "/api/logs/export" {
+		v, e := m.eventsLog.query(in.Log, r.URL.Path == "/api/logs/export")
+		if e != nil {
+			http.Error(w, "invalid", 400)
+			return
+		}
+		reply(w, v)
 		return
 	}
 	if !m.mu.TryLock() {
@@ -38,9 +48,37 @@ func (m *management) action(w http.ResponseWriter, r *http.Request) {
 	op := strings.TrimPrefix(r.URL.Path, "/api/")
 	v, code := m.dispatch(ctx, op, in)
 	if code != "" {
+		switch {
+		case op == "save" || op == "rollback":
+			m.eventsLog.emit("config_error", "")
+		case strings.HasPrefix(op, "proxy/"):
+			m.eventsLog.limited("proxy_error", "")
+		case strings.HasPrefix(op, "telegram/"):
+			m.eventsLog.limited("login_error", "")
+		}
 		m.info["Error"] = code
 		http.Error(w, code, 400)
 		return
+	}
+	switch op {
+	case "save":
+		m.eventsLog.emit("config_save", "")
+	case "rollback":
+		m.eventsLog.emit("config_rollback", "")
+	case "start":
+		m.eventsLog.emit("scheduler_start", "")
+	case "stop":
+		m.eventsLog.emit("scheduler_stop", "")
+	case "proxy/switch":
+		m.eventsLog.emit("proxy_switch", "")
+	case "proxy/test":
+		m.eventsLog.emit("proxy_test", "")
+	case "proxy/subscribe":
+		m.eventsLog.emit("proxy_subscribe", "")
+	case "proxy/refresh":
+		m.eventsLog.emit("proxy_refresh", "")
+	case "storage_save":
+		m.eventsLog.emit("storage_save", "")
 	}
 	reply(w, v)
 }
@@ -51,6 +89,12 @@ func (m *management) dispatch(ctx context.Context, op string, in input) (any, st
 	switch group {
 	case "config":
 		return m.view(), ""
+	case "totals":
+		v, e := m.totals()
+		if e != nil {
+			return nil, "database"
+		}
+		return v, ""
 	case "snapshot":
 		return m.snapshot(), ""
 	case "save", "rollback":
