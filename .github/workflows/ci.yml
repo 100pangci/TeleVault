@@ -106,7 +106,7 @@ jobs:
           mkdir dist
           for arch in amd64 arm64; do
             CGO_ENABLED=0 GOARCH=$arch go build -trimpath \
-              -ldflags="-X main.version=$GITHUB_REF_NAME" \
+              -ldflags="-X main.version=$GITHUB_REF_NAME -X main.revision=$GITHUB_SHA" \
               -o "dist/televault-$arch" ./cmd/televault
           done
           bash scripts/notices.sh dist/notices

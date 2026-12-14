@@ -18,6 +18,7 @@ import {
   Bot,
   Server,
   FileText,
+  Info,
 } from "lucide-vue-next";
 import {
   api,
@@ -51,6 +52,7 @@ import FormField from "./FormField.vue";
 import CapacityField from "./CapacityField.vue";
 import Feedback from "./Feedback.vue";
 import LogViewer from "./LogViewer.vue";
+import About from "./About.vue";
 const create = ref(false),
   loaded = ref(false),
   pass = ref(""),
@@ -87,12 +89,13 @@ const steps = computed(() => [
   t("服务管理", "Services", "服務管理"),
   t("下载任务", "Tasks", "下載任務"),
   t("系统日志", "System logs", "系統日誌"),
+  t("关于 TeleVault", "About TeleVault", "關於 TeleVault"),
 ]);
 const groups = computed(() => [
   { name: t("工作台", "Workspace", "工作台"), pages: [0, 11, 8] },
   { name: t("连接", "Connections", "連線"), pages: [2, 3, 4, 5] },
   { name: t("设置", "Settings", "設定"), pages: [6, 7] },
-  { name: t("运维", "Operations", "維運"), pages: [9, 10, 12] },
+  { name: t("运维", "Operations", "維運"), pages: [9, 10, 12, 13] },
 ]);
 const icons = [
   LayoutDashboard,
@@ -108,6 +111,7 @@ const icons = [
   Activity,
   Download,
   FileText,
+  Info,
 ];
 const login = computed<LoginView>(() => live.value.Login || {}),
   tasks = computed<Task[]>(() => live.value.Tasks || []);
@@ -187,6 +191,11 @@ const descriptions = computed(() => [
     "查看持久化安全事件并排查故障。",
     "Inspect persistent service events and diagnose issues.",
     "檢視持久化安全事件與排查故障。",
+  ),
+  t(
+    "查看应用版本、构建信息及开源许可证。",
+    "View the application version, build information and open source licenses.",
+    "查看應用程式版本、建置資訊及開放原始碼授權。",
   ),
 ]);
 const serviceText = computed(() =>
@@ -527,6 +536,7 @@ const label = (s: string) =>
               @navigate="navigate"
             />
             <LogViewer v-else-if="page === 12" />
+            <About v-else-if="page === 13" :build="view.Build" />
             <section v-else-if="page === 11" class="panel">
               <Queue :tasks="tasks" />
             </section>

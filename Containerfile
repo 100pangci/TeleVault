@@ -55,7 +55,7 @@ RUN mkdir -p /rootfs/data /rootfs/staging /rootfs/archive /rootfs/licenses \
     && printf 'TeleVault source: %s\ntree: %s/tree/%s\nversion: %s\n' \
          "$SOURCE_URL" "$SOURCE_URL" "$REVISION" "$VERSION" > /rootfs/licenses/SOURCE \
     && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-       go build -trimpath -ldflags="-s -w -X main.version=$VERSION" \
+       go build -trimpath -ldflags="-s -w -X main.version=$VERSION -X main.revision=$REVISION" \
        -o /televault ./cmd/televault
 
 FROM scratch

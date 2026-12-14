@@ -104,3 +104,8 @@ is required. Preserve the data directory when migrating or backing up the servic
 Capacity fields can be edited in B/KiB/MiB/GiB/TiB without rounding their byte
 values. Values outside JavaScript's safe integer range are displayed exactly
 but must be reduced to the supported editing range before saving through the UI.
+
+
+The **About TeleVault** page presents the executable's real version, source revision,
+Go runtime and platform, copyable build information, source links and locally bundled
+WebUI license notices. It works offline and does not change setup progress.

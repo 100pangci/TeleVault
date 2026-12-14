@@ -326,7 +326,15 @@ export function resolveConfirmation(value: boolean) {
 }
 
 // Sanitized management API read models. Credentials remain write-only.
+export interface BuildInfo {
+  Version: string;
+  Revision: string;
+  Go: string;
+  Platform: string;
+  Modified: boolean;
+}
 export interface ConfigView {
+  Build?: BuildInfo;
   Settings: Settings;
   HasKey: boolean;
   HasToken: boolean;

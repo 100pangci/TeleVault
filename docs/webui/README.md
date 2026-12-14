@@ -30,6 +30,9 @@ service, or additional UI framework is needed.
 - System logs is a normal authenticated management page, not a setup step.
   Filters, bounded cursor pagination, live follow, pause, copy and JSONL export
   use the safe event catalog.
+- About shows the linked application version, source revision, platform and Go
+  runtime, with copyable build information, project links and locally embedded
+  WebUI license notices. It is not a setup step.
 
 ## Persistent observability
 
@@ -55,12 +58,12 @@ Measured using the same installed production build toolchain against main at
 
 | Artifact | Before | After |
 | --- | ---: | ---: |
-| JavaScript | 137,751 | 166,801 |
-| CSS | 24,551 | 33,374 |
+| JavaScript | 137,751 | 172,495 |
+| CSS | 24,551 | 34,738 |
 | HTML | 394 | 440 |
 | Initial theme script | 0 | 239 |
 | Bundled license notices | 7,718 | 7,718 |
-| **Embedded total** | **170,414** | **208,572** |
+| **Embedded total** | **170,414** | **215,630** |
 
 No additional runtime dependency, image or font assets are shipped.
 The screenshots are documentation, not embedded resources.
@@ -69,7 +72,8 @@ The screenshots are documentation, not embedded resources.
 
 These captures come from Playwright against built embedded Go services and
 their production-handler fixtures. Fixture accounts, nodes and storage data are
-synthetic; the QR fixture emits a placeholder bitmap, not a live login token.
+synthetic; About captures the browser fixture's linked test version and revision,
+not a production release. The QR fixture emits a placeholder bitmap, not a live login token.
 WebP conversions are lossless.
 
 | Screen | Capture |
@@ -84,6 +88,7 @@ WebP conversions are lossless.
 | Storage and archive | [Whole page](storage-archive.webp), [Mount status](storage-mounts.webp), [Approvals](storage-requests.webp) |
 | Staging | [Form](staging.webp), [Idle](staging-idle.webp), [Loading](staging-loading.webp), [Saved](staging-saved.webp) |
 | System logs | [Desktop](system-logs.webp), [Mobile](system-logs-mobile.webp) |
+| About | [Desktop](about-desktop.webp), [Mobile](about-mobile.webp) |
 | Before 2.0 (rebuilt baseline) | [Overview](before-overview.webp), [Tasks](before-tasks-desktop.webp), [Storage](before-storage-archive.webp) |
 
 ![Dashboard — light](overview-1920-light.webp)
@@ -107,9 +112,9 @@ bash scripts/fetch-tdl.sh /tmp/televault-tdl
 TDL_TEST_BINARY=/tmp/televault-tdl/tdl go test -race -count=1 -timeout 8m ./...
 ```
 
-The existing tests are retained. The responsive regression exercises all 12
+The existing tests are retained. The responsive regression exercises all 13
 management pages at 5 viewport sizes × 3 languages × 2 explicit themes
-(360 page combinations), system theme changes, keyboard focus, contrast and
+(390 page combinations), system theme changes, keyboard focus, contrast and
 strict CSP/off-origin checks. Geometry assertions compare real browser bounding
 boxes during staged saves, unit changes and toast display. Additional tests
 cover exact capacity conversions, historical usage, durable event storage,

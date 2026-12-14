@@ -18,7 +18,13 @@ const button = (p: Page, name: string) =>
 
 test.beforeAll(() => {
   test.setTimeout(120000);
-  execFileSync("go", ["build", "-o", exe, "../cmd/televault"]);
+  execFileSync("go", [
+    "build",
+    "-ldflags=-X main.version=browser-fixture -X main.revision=1234567890abcdef1234567890abcdef12345678",
+    "-o",
+    exe,
+    "../cmd/televault",
+  ]);
 });
 test.beforeEach(async ({ page }) => {
   const socket = createServer();
@@ -418,7 +424,7 @@ test("responsive design system, local themes, languages and strict CSP", async (
           .evaluateAll((items) =>
             items.map((e) => e.getAttribute("aria-label")!),
           );
-        expect(names).toHaveLength(12);
+        expect(names).toHaveLength(13);
         for (const name of names) {
           await navigateUI(page, name);
           await expect(page.locator("h1")).toHaveText(name);
@@ -642,6 +648,42 @@ test("lifetime usage and safe system events in the real service", async ({
   await page.screenshot({
     animations: "disabled",
     path: test.info().outputPath("system-logs-mobile.png"),
+    fullPage: true,
+  });
+});
+
+test("about shows linked build metadata and local license notices", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await nav(page, "About TeleVault");
+  await expect(page.getByTestId("setup-progress")).toHaveCount(0);
+  await expect(page.getByTestId("about-version")).toHaveText("browser-fixture");
+  await expect(page.getByTestId("about-revision")).toHaveText(
+    "1234567890abcdef1234567890abcdef12345678",
+  );
+  await expect(
+    page.getByTestId("about-revision").getByRole("link"),
+  ).toHaveAttribute(
+    "href",
+    "https://github.com/100pangci/TeleVault/commit/1234567890abcdef1234567890abcdef12345678",
+  );
+  const notices = await page.request.get(url + "/licenses.md");
+  // Use the real embedded server rather than an online license service.
+  expect(notices.ok()).toBe(true);
+  expect(await notices.text()).toContain("beercss - 5.0.3 (MIT)");
+  await page.screenshot({
+    path: test.info().outputPath("about-desktop.png"),
+    animations: "disabled",
+    fullPage: true,
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+    .toBeLessThanOrEqual(390);
+  await page.screenshot({
+    path: test.info().outputPath("about-mobile.png"),
+    animations: "disabled",
     fullPage: true,
   });
 });

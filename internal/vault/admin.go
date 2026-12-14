@@ -146,7 +146,7 @@ func (m *management) view() map[string]any {
 	k, t := m.secrets(p)
 	p.Key = ""
 	p.Token = ""
-	return map[string]any{"Settings": p, "MaxBytesExact": fmt.Sprint(p.MaxBytes), "ReserveBytesExact": fmt.Sprint(p.ReserveBytes), "HasKey": k != "", "HasToken": t != "", "Stages": m.stages, "CanRollback": m.state.Previous != nil, "Enabled": m.state.Enabled}
+	return map[string]any{"Settings": p, "MaxBytesExact": fmt.Sprint(p.MaxBytes), "ReserveBytesExact": fmt.Sprint(p.ReserveBytes), "HasKey": k != "", "HasToken": t != "", "Stages": m.stages, "CanRollback": m.state.Previous != nil, "Enabled": m.state.Enabled, "Build": currentBuild()}
 }
 
 type archiveProgress struct {

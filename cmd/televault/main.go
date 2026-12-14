@@ -12,8 +12,10 @@ import (
 )
 
 var version = "dev"
+var revision string
 
 func main() {
+	vault.BuildVersion, vault.BuildRevision = version, revision
 	vault.Private()
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
 	path := flag.String("config", "/etc/televault/config.toml", "application config")

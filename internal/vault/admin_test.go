@@ -79,6 +79,11 @@ func TestAdminBoundary(t *testing.T) {
 	var s session
 	must(t, json.Unmarshal(w.Body.Bytes(), &s))
 	csrf = s.CSRF
+	var cfg struct{ Build buildInfo }
+	must(t, json.Unmarshal(post("config", input{}, 200).Body.Bytes(), &cfg))
+	if cfg.Build.Version == "" || cfg.Build.Go == "" || cfg.Build.Platform == "" {
+		t.Fatal("missing build metadata")
+	}
 	p := m.state.Current
 	p.Token = rand.Text()
 	p.Key = rand.Text()

@@ -1629,3 +1629,92 @@ button[data-pending]:not(.node-tile)::after {
     animation: none;
   }
 }
+
+/* About is a management information page, independent of the setup cursor. */
+.about-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+.about-mark {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  flex: none;
+  border-radius: var(--radius-lg);
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+}
+.about-mark svg {
+  width: 34px;
+  height: 34px;
+}
+.about-brand {
+  align-items: center;
+  flex-wrap: nowrap;
+}
+.about-brand h2 {
+  font-size: 1.8rem;
+  margin-block: 4px;
+}
+.about-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.about-links a {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--on-secondary-container);
+  background: var(--secondary-container);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  min-height: var(--control);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.about-links a:hover {
+  background: var(--surface-container-highest);
+}
+.about-links a svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+.about-details {
+  margin: 0;
+  display: grid;
+  gap: 0;
+}
+.about-details > div {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--outline-variant);
+  display: grid;
+  grid-template-columns: minmax(80px, 1fr) minmax(0, 2fr);
+  gap: 12px;
+}
+.about-details > div:last-child {
+  border: 0;
+}
+.about-details dt {
+  color: var(--on-surface-variant);
+}
+.about-details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.about-details a {
+  color: var(--primary);
+}
+.about-licenses {
+  grid-column: 1/-1;
+}
+@media (max-width: 1000px) {
+  .about-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
