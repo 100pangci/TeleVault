@@ -25,6 +25,8 @@ type service struct {
 	archiveMu            sync.RWMutex      // exclude target edits during decisions and writes
 	promptMu             sync.Mutex        // serialize archive prompt delivery, handoff and cleanup
 	archivePreviewText   map[string]string // guarded by promptMu
+	archiveRunText       map[string]string // guarded by promptMu
+	archiveRunSendAfter  time.Time         // guarded by promptMu
 	archiveEditNotBefore map[int]time.Time // guarded by promptMu
 	messageMu            sync.Mutex        // serialize task-card edits
 	progress             atomic.Pointer[archiveProgress]

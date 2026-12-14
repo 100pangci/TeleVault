@@ -150,9 +150,9 @@ func (m *management) view() map[string]any {
 }
 
 type archiveProgress struct {
-	Target, Name string
-	Size         int64
-	copied       atomic.Int64
+	Target, Task, Name, SHA string
+	Size                    int64
+	copied                  atomic.Int64
 }
 
 func (m *management) snapshot() map[string]any {

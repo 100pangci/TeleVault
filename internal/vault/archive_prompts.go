@@ -172,6 +172,10 @@ func telegramBadRequest(err error, fragment string) bool {
 // misleading question with a neutral closed notice and explicitly remove its
 // inline keyboard. A transient failure is retried rather than treated as success.
 func (s *service) retireArchivePrompt(ctx context.Context, p archivePrompt) error {
+	return s.retireTelegramMessage(ctx, p, text(s.userLang(ctx, p.chat), "prompt_closed"))
+}
+
+func (s *service) retireTelegramMessage(ctx context.Context, p archivePrompt, notice string) error {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	ok, err := s.bot.DeleteMessage(ctx, &bot.DeleteMessageParams{ChatID: p.chat, MessageID: p.msg})
@@ -181,7 +185,7 @@ func (s *service) retireArchivePrompt(ctx context.Context, p archivePrompt) erro
 	if telegramBadRequest(err, "message can't be deleted") || telegramBadRequest(err, "message can not be deleted") {
 		_, err = s.bot.EditMessageText(ctx, &bot.EditMessageTextParams{
 			ChatID: p.chat, MessageID: p.msg,
-			Text: text(s.userLang(ctx, p.chat), "prompt_closed"), ReplyMarkup: emptyKeyboard(),
+			Text: notice, ReplyMarkup: emptyKeyboard(),
 		})
 		if err == nil || telegramBadRequest(err, "message is not modified") || telegramBadRequest(err, "message to edit not found") {
 			return nil
@@ -202,7 +206,7 @@ func (s *service) cleanArchivePrompts(ctx context.Context, request string) {
 	// A pending request must never lose its message. An approved, declined,
 	// superseded or invalidated ID can never become pending again.
 	query := `SELECT p.request,p.bot,p.chat,p.msg FROM archive_prompt_messages p
-	WHERE p.bot=? AND p.due<=unixepoch() AND p.request NOT LIKE 'preview:%'
+	WHERE p.bot=? AND p.due<=unixepoch() AND p.request NOT LIKE 'preview:%' AND p.request NOT LIKE 'progress:%'
 	AND NOT EXISTS (SELECT 1 FROM archive_requests r WHERE r.id=p.request AND r.state='pending')`
 	args := []any{s.bot.ID()}
 	if request != "" {
@@ -250,7 +254,9 @@ func (s *service) archivePromptLoop(ctx context.Context) {
 	for ctx.Err() == nil {
 		if s.online.Load() {
 			s.refreshArchivePreviews(ctx)
+			s.refreshArchiveRuns(ctx)
 			s.cleanArchivePrompts(ctx, "")
+			s.cleanGroupedArchiveCards(ctx)
 		}
 		wait(ctx, 3*time.Second)
 	}

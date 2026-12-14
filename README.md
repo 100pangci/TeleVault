@@ -49,7 +49,7 @@ https://t.me/c/123456789/42/567
 /node NODE_ID
 ```
 
-For confirmation-required targets, staged files are grouped by target into one live Telegram message with paginated names. When new chat messages bury the card, TeleVault moves it to the bottom while retiring the old message. **Archive all** approves only the currently listed batch. The owner command `/archive_all` (also available from Tasks in the WebUI) requests archiving for every staged/waiting job and reopens deferred batches; it does not bypass mount confirmation.
+For confirmation-required targets, staged files are grouped by target into one live Telegram message with paginated names. When new chat messages bury the card, TeleVault moves it to the bottom while retiring the old message. **Archive all** approves only the currently listed batch. After approval, the owner’s task cards are consolidated into a single bottom progress card for the target, showing copy bytes, verified files and completed tasks. The card becomes a permanent completion summary only when every approved task is complete. The owner command `/archive_all` (also available from Tasks in the WebUI) requests archiving for every staged/waiting job and reopens deferred batches; it does not bypass mount confirmation.
 
 The logged-in owner can send or forward documents, videos, audio and photos. The service never fetches media via Bot API. tdl exports the owner's conversation with the bot. Matching checks the bot identity, direction, timestamp, caption, type and available name and size. Ambiguous matches are rejected. Resend separately or submit the original link. Bot API message IDs are not reused as MTProto IDs. Albums use the group ID within ten message IDs either side of the anchor.
 

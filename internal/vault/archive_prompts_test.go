@@ -87,7 +87,14 @@ func TestArchivePromptDecisionDeletesMessage(t *testing.T) {
 			if !reflect.DeepEqual(rec.deleted, []int{msg}) || !reflect.DeepEqual(rec.deleteChats, []int64{s.Owner}) {
 				t.Fatalf("wrong message deleted: %v %v", rec.deleted, rec.deleteChats)
 			}
-			if got := rec.methods[len(rec.methods)-2:]; !reflect.DeepEqual(got, []string{"answerCallbackQuery", "deleteMessage"}) {
+			wantMethods := []string{"answerCallbackQuery", "deleteMessage"}
+			if op == "storage_confirm" {
+				wantMethods = []string{"answerCallbackQuery", "sendMessage", "deleteMessage"}
+				if len(rec.sent) != 2 || !strings.Contains(rec.sent[1], "0%") || strings.Contains(rec.markup[1], "storage_confirm") {
+					t.Fatal("missing aggregate progress", rec.sent, rec.markup)
+				}
+			}
+			if got := rec.methods[len(rec.methods)-len(wantMethods):]; !reflect.DeepEqual(got, wantMethods) {
 				t.Fatalf("callback not answered before cleanup: %v", got)
 			}
 			if rec.answered[len(rec.answered)-1] != notice {

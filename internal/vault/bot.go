@@ -60,7 +60,7 @@ func (s *service) submit(ctx context.Context, user int64, src Source, confirm bo
 	defer cancel()
 	// A repeated link resolves to the same durable job. Do not create another
 	// interactive card or replace the handle used for status updates.
-	if j.Msg > 0 {
+	if j.Msg > 0 || s.groupedArchiveTask(j) {
 		_, _ = s.sendChatMessage(sendCtx, s.bot, user, &bot.SendMessageParams{ChatID: user, Text: text(lang, "task_exists", j.ID)})
 		return nil
 	}
@@ -92,7 +92,7 @@ func (s *service) notify(ctx context.Context, j job) {
 	s.messageMu.Lock()
 	defer s.messageMu.Unlock()
 	j, e := s.q.get(j.ID)
-	if e != nil || j.Msg == 0 || !slices.Contains(s.Users, j.User) {
+	if e != nil || j.Msg == 0 || !slices.Contains(s.Users, j.User) || s.groupedArchiveTask(j) {
 		return
 	}
 	lang := s.userLang(ctx, j.User)
@@ -240,7 +240,7 @@ func (s *service) handle(ctx context.Context, b *bot.Bot, u *models.Update) {
 			return err
 		}
 		taskCard = j.ID
-		if j.Msg <= 0 || m.ID != j.Msg {
+		if j.Msg <= 0 || m.ID != j.Msg || s.groupedArchiveTask(j) {
 			staleTaskCard = true
 			return fail(CodeConflict, errConflict)
 		}
@@ -490,7 +490,17 @@ func (s *service) handle(ctx context.Context, b *bot.Bot, u *models.Update) {
 		// Acknowledge the interaction first. Cleanup is best effort and must
 		// not turn a committed decision into a failed operation.
 		if archiveRequest != "" {
+			confirmed := err == nil && strings.HasPrefix(textInput, "/storage_confirm ")
+			if confirmed {
+				// The callback is already acknowledged; show the replacement
+				// progress before removing individual cards. The prompt loop
+				// retries any failed delivery/cleanup independently.
+				s.refreshArchiveRuns(ctx)
+			}
 			s.cleanArchivePrompts(ctx, archiveRequest)
+			if confirmed {
+				s.cleanGroupedArchiveCards(ctx)
+			}
 		}
 		if staleTaskCard && m.ID > 0 && hasCallback(m, u.CallbackQuery.Data) {
 			nctx, cancel := context.WithTimeout(ctx, 4*time.Second)

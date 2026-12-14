@@ -80,24 +80,50 @@ func TestRealMountConfirmation(t *testing.T) {
 		t.Fatalf("unexpected mount: %+v", st)
 	}
 	target.Device = st.Device
-	var sent, deleted, complete atomic.Int32
+	var sent, deleted, progressSent, progressEdited, complete, grouped atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/sendMessage"):
-			if strings.Contains(r.FormValue("text"), "Archive batch completed") {
-				complete.Add(1)
-			} else {
-				sent.Add(1)
-				if !strings.Contains(r.FormValue("text"), "first.txt") || !strings.Contains(r.FormValue("text"), "third.txt") {
+			body := r.FormValue("text")
+			if strings.Contains(body, "Archive to ") {
+				id := 16 + sent.Add(1)
+				if !strings.Contains(body, "first.txt") || !strings.Contains(body, "third.txt") {
 					t.Error("missing aggregated file names")
 				}
+				fmt.Fprintf(w, `{"ok":true,"result":{"message_id":%d}}`, id)
+			} else {
+				progressSent.Add(1)
+				if !strings.Contains(body, "0%") || !strings.Contains(body, "0 / 3") {
+					t.Error("missing initial archive progress", body)
+				}
+				fmt.Fprint(w, `{"ok":true,"result":{"message_id":19}}`)
 			}
-			fmt.Fprint(w, `{"ok":true,"result":{"message_id":17}}`)
+		case strings.HasSuffix(r.URL.Path, "/editMessageText"):
+			if r.FormValue("message_id") != "19" {
+				t.Error("edited wrong progress card")
+			}
+			progressEdited.Add(1)
+			body := r.FormValue("text")
+			if strings.Contains(body, "All archive tasks completed") {
+				complete.Add(1)
+				if !strings.Contains(body, "100%") || !strings.Contains(body, "3 / 3") || !strings.Contains(body, "2 / 2") {
+					t.Error("incorrect final progress", body)
+				}
+			} else if !strings.Contains(body, "2 / 3") || !strings.Contains(body, "1 / 2") {
+				t.Error("incorrect intermediate progress", body)
+			}
+			fmt.Fprint(w, `{"ok":true,"result":true}`)
+		case strings.HasSuffix(r.URL.Path, "/deleteMessages"):
+			if r.FormValue("chat_id") != "9" || r.FormValue("message_ids") != "[1,2]" {
+				t.Error("deleted wrong task cards")
+			}
+			grouped.Add(1)
+			fmt.Fprint(w, `{"ok":true,"result":true}`)
 		case strings.HasSuffix(r.URL.Path, "/deleteMessage"):
-			if r.FormValue("chat_id") != "9" || r.FormValue("message_id") != "17" {
+			id := 16 + deleted.Add(1)
+			if r.FormValue("chat_id") != "9" || r.FormValue("message_id") != fmt.Sprint(id) {
 				t.Error("attempted to delete the wrong prompt")
 			}
-			deleted.Add(1)
 			fmt.Fprint(w, `{"ok":true,"result":true}`)
 		default:
 			t.Errorf("unexpected method %s", r.URL.Path)
@@ -140,6 +166,8 @@ func TestRealMountConfirmation(t *testing.T) {
 	f2, e := digest(filepath.Join(dir2, name2))
 	must(t, e)
 	must(t, q.stage(second, []file{f2}))
+	_, e = q.Exec(`UPDATE jobs SET msg=CASE WHEN id=? THEN 1 ELSE 2 END WHERE id IN (?,?)`, j.ID, j.ID, second.ID)
+	must(t, e)
 	j, e = q.claim(true)
 	must(t, e)
 	if !errors.Is(s.archive(ctx, j), errAwaitingConfirmation) || sent.Load() != 1 {
@@ -170,18 +198,26 @@ func TestRealMountConfirmation(t *testing.T) {
 	c, e = s.request(j.Backend)
 	must(t, e)
 	must(t, s.decide(ctx, "storage_confirm", c.ID))
+	s.refreshArchiveRuns(ctx)
+	s.cleanGroupedArchiveCards(ctx)
 	s.cleanArchivePrompts(ctx, "")
+	if progressSent.Load() != 1 || grouped.Load() != 1 {
+		t.Fatal("missing aggregate progress or task cleanup")
+	}
 	if deleted.Load() != 2 {
 		t.Fatal("approved prompt not removed")
 	}
 	must(t, s.archive(ctx, j))
-	if complete.Load() != 0 {
+	s.refreshArchiveRuns(ctx)
+	if complete.Load() != 0 || progressEdited.Load() != 1 {
 		t.Fatal("batch completed before second job")
 	}
 	second, e = q.claim(true)
 	must(t, e)
 	must(t, s.archive(ctx, second))
-	if complete.Load() != 1 {
+	s.refreshArchiveRuns(ctx)
+	s.refreshArchiveRuns(ctx)
+	if complete.Load() != 1 || progressSent.Load() != 1 || progressEdited.Load() != 2 {
 		t.Fatal("missing single batch completion summary")
 	}
 	var receipt2 string

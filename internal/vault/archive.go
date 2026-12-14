@@ -16,7 +16,12 @@ func initArchive(tx *sql.Tx, fresh bool) error {
 	_, err := tx.Exec(`CREATE TABLE IF NOT EXISTS archive_requests(target TEXT PRIMARY KEY,id TEXT UNIQUE NOT NULL,identity TEXT NOT NULL,manifest TEXT NOT NULL,state TEXT NOT NULL,notified INTEGER NOT NULL DEFAULT 0) STRICT;
 -- Keep message handles independently of the request so replacement,
 -- completion, target changes and restarts cannot strand interactive prompts.
-CREATE TABLE IF NOT EXISTS archive_prompt_messages(request TEXT NOT NULL,bot INTEGER NOT NULL,chat INTEGER NOT NULL,msg INTEGER NOT NULL,due INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(bot,chat,msg)) STRICT;`)
+CREATE TABLE IF NOT EXISTS archive_prompt_messages(request TEXT NOT NULL,bot INTEGER NOT NULL,chat INTEGER NOT NULL,msg INTEGER NOT NULL,due INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(bot,chat,msg)) STRICT;
+-- Keep the approved file identities after the shrinking authorization is gone.
+CREATE TABLE IF NOT EXISTS archive_runs(id TEXT PRIMARY KEY,target TEXT NOT NULL,delivered INTEGER NOT NULL DEFAULT 0,finished INTEGER NOT NULL DEFAULT 0) STRICT;
+CREATE UNIQUE INDEX IF NOT EXISTS archive_active_run ON archive_runs(target) WHERE finished=0;
+CREATE TABLE IF NOT EXISTS archive_run_files(run TEXT NOT NULL REFERENCES archive_runs(id),job TEXT NOT NULL,name TEXT NOT NULL,sha TEXT NOT NULL,size INTEGER NOT NULL,cleanup_due INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(run,job,name,sha,size)) STRICT;
+CREATE INDEX IF NOT EXISTS archive_run_job ON archive_run_files(job);`)
 	// Never redirect legacy queued work to a guessed destination.
 	if err == nil && fresh {
 		_, err = tx.Exec(`INSERT INTO meta(key,value) VALUES('archive_targets','[{"Name":"media","Path":"/archive","Strategy":"direct"}]')`)
@@ -184,6 +189,23 @@ func (s *service) authorize(ctx context.Context, t storage.Target, st storage.St
 		c = next
 	}
 	if c.State == "approved" {
+		// An approval may predate the aggregate progress feature; reconstruct
+		// only the remaining manifest which still matches the approved grant.
+		var existing int
+		if e = s.q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM archive_runs WHERE target=? AND finished=0)`, t.Name).Scan(&existing); e != nil {
+			return e
+		}
+		if existing == 0 {
+			tx, err := s.q.BeginTx(ctx, nil)
+			if err != nil {
+				return err
+			}
+			defer tx.Rollback()
+			if err = recordApprovedRun(ctx, tx, c.ID, t.Name, b); err != nil {
+				return err
+			}
+			return tx.Commit()
+		}
 		return nil
 	}
 	if c.State != "pending" {
@@ -198,6 +220,8 @@ func (s *service) authorize(ctx context.Context, t storage.Target, st storage.St
 func (s *service) decide(ctx context.Context, op, id string) error {
 	s.archiveMu.RLock()
 	defer s.archiveMu.RUnlock()
+	s.promptMu.Lock()
+	defer s.promptMu.Unlock()
 	return s.decideLocked(ctx, op, id)
 }
 
@@ -211,6 +235,7 @@ func (s *service) decideLocked(ctx context.Context, op, id string) error {
 		return invalid
 	}
 	stmt := `UPDATE archive_requests SET state='declined' WHERE id=? AND state='pending'`
+	var approved batch
 	switch op {
 	case "storage_confirm":
 		t, e := s.target(name)
@@ -226,6 +251,7 @@ func (s *service) decideLocked(ctx context.Context, op, id string) error {
 			_, _ = s.q.Exec(`DELETE FROM archive_requests WHERE id=? AND state='pending'`, id)
 			return errStorage
 		}
+		approved = b
 		stmt = `UPDATE archive_requests SET state='approved' WHERE id=? AND state='pending'`
 	case "storage_decline":
 	case "storage_retry":
@@ -240,6 +266,11 @@ func (s *service) decideLocked(ctx context.Context, op, id string) error {
 	defer tx.Rollback()
 	if e = changed(tx.Exec(stmt, id)); e != nil {
 		return e
+	}
+	if len(approved) > 0 {
+		if e = recordApprovedRun(ctx, tx, c.ID, name, approved); e != nil {
+			return e
+		}
 	}
 	if _, e = tx.Exec(`UPDATE jobs SET due=0 WHERE backend=? AND state='WAITING_FOR_VOLUME'`, name); e != nil {
 		return e
@@ -288,7 +319,7 @@ func (s *service) commitFile(ctx context.Context, r storage.Request) error {
 	return s.writeFile(ctx, t, st.Identity, r, b)
 }
 func (s *service) writeFile(ctx context.Context, t storage.Target, identity string, r storage.Request, b batch) error {
-	progress := &archiveProgress{Target: t.Name, Name: r.Name, Size: r.Size}
+	progress := &archiveProgress{Target: t.Name, Task: r.Task, Name: r.Name, SHA: r.SHA256, Size: r.Size}
 	s.progress.Store(progress)
 	defer s.progress.Store(nil)
 	receipt, e := storage.ArchiveProgress(ctx, s.Stage, s.Data, t, identity, r, progress.copied.Store)
@@ -325,8 +356,5 @@ func (s *service) writeFile(ctx context.Context, t storage.Target, identity stri
 		return e
 	}
 	s.eventsLog.emit("archive_receipt", r.Task)
-	if t.Strategy == storage.StrategyMountConfirm && len(b) == 0 {
-		s.archiveBatchComplete(ctx, t.Name)
-	}
 	return nil
 }

@@ -541,6 +541,27 @@ func (r *botRecorder) handler(t *testing.T) http.HandlerFunc {
 				body = `{"ok":true,"result":true}`
 			}
 			fmt.Fprint(w, body)
+		case strings.HasSuffix(req.URL.Path, "/deleteMessages"):
+			if e := req.ParseMultipartForm(1 << 20); e != nil {
+				t.Errorf("deleteMessages form: %v", e)
+			}
+			var ids []int
+			if e := json.Unmarshal([]byte(req.FormValue("message_ids")), &ids); e != nil {
+				t.Errorf("deleteMessages ids: %v", e)
+			}
+			chatID, _ := strconv.ParseInt(req.FormValue("chat_id"), 10, 64)
+			r.mu.Lock()
+			for _, id := range ids {
+				r.deleted = append(r.deleted, id)
+				r.deleteChats = append(r.deleteChats, chatID)
+			}
+			body := r.deleteError
+			r.mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			if body == "" {
+				body = `{"ok":true,"result":true}`
+			}
+			fmt.Fprint(w, body)
 		case strings.HasSuffix(req.URL.Path, "/deleteMessage"):
 			if e := req.ParseMultipartForm(1 << 20); e != nil {
 				t.Errorf("deleteMessage form: %v", e)

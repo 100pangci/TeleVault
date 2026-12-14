@@ -470,12 +470,3 @@ func (s *service) archivePage(ctx context.Context, m *models.Message, request st
 	}
 	return s.editArchiveMessage(ctx, archivePrompt{request: tracked, bot: s.bot.ID(), chat: s.Owner, msg: m.ID}, msg, markup)
 }
-
-func (s *service) archiveBatchComplete(ctx context.Context, target string) {
-	if !s.online.Load() || s.bot == nil || s.Owner <= 0 {
-		return
-	}
-	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
-	defer cancel()
-	_, _ = s.sendChatMessage(ctx, s.bot, s.Owner, &bot.SendMessageParams{ChatID: s.Owner, Text: text(s.userLang(ctx, s.Owner), "archive_batch_complete", target)})
-}
