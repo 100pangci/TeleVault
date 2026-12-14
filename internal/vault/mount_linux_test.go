@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -79,10 +80,22 @@ func TestRealMountConfirmation(t *testing.T) {
 		t.Fatalf("unexpected mount: %+v", st)
 	}
 	target.Device = st.Device
-	var sent atomic.Int32
+	var sent, deleted atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		sent.Add(1)
-		fmt.Fprint(w, `{"ok":true,"result":{"message_id":17}}`)
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/sendMessage"):
+			sent.Add(1)
+			fmt.Fprint(w, `{"ok":true,"result":{"message_id":17}}`)
+		case strings.HasSuffix(r.URL.Path, "/deleteMessage"):
+			if r.FormValue("chat_id") != "9" || r.FormValue("message_id") != "17" {
+				t.Error("attempted to delete the wrong prompt")
+			}
+			deleted.Add(1)
+			fmt.Fprint(w, `{"ok":true,"result":true}`)
+		default:
+			t.Errorf("unexpected method %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
 	}))
 	defer server.Close()
 	client, e := bot.New("123456:test", bot.WithSkipGetMe(), bot.WithServerURL(server.URL))
@@ -120,6 +133,10 @@ func TestRealMountConfirmation(t *testing.T) {
 	c, e := s.request(j.Backend)
 	must(t, e)
 	must(t, s.decide(ctx, "storage_confirm", c.ID))
+	s.cleanArchivePrompts(ctx, "")
+	if deleted.Load() != 1 {
+		t.Fatal("approved prompt not removed")
+	}
 	must(t, s.archive(ctx, j))
 	for _, f := range files {
 		got, e := os.ReadFile(filepath.Join(target.Path, j.ID, f.Name))

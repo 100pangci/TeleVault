@@ -17,7 +17,10 @@ import (
 )
 
 func initArchive(tx *sql.Tx, fresh bool) error {
-	_, err := tx.Exec(`CREATE TABLE IF NOT EXISTS archive_requests(target TEXT PRIMARY KEY,id TEXT UNIQUE NOT NULL,identity TEXT NOT NULL,manifest TEXT NOT NULL,state TEXT NOT NULL,notified INTEGER NOT NULL DEFAULT 0) STRICT`)
+	_, err := tx.Exec(`CREATE TABLE IF NOT EXISTS archive_requests(target TEXT PRIMARY KEY,id TEXT UNIQUE NOT NULL,identity TEXT NOT NULL,manifest TEXT NOT NULL,state TEXT NOT NULL,notified INTEGER NOT NULL DEFAULT 0) STRICT;
+-- Keep message handles independently of the request so replacement,
+-- completion, target changes and restarts cannot strand interactive prompts.
+CREATE TABLE IF NOT EXISTS archive_prompt_messages(request TEXT NOT NULL,bot INTEGER NOT NULL,chat INTEGER NOT NULL,msg INTEGER NOT NULL,due INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(bot,chat,msg)) STRICT;`)
 	// Never redirect legacy queued work to a guessed destination.
 	if err == nil && fresh {
 		_, err = tx.Exec(`INSERT INTO meta(key,value) VALUES('archive_targets','[{"Name":"media","Path":"/archive","Strategy":"direct"}]')`)
@@ -202,9 +205,13 @@ func (s *service) sendRequest(ctx context.Context, c confirmation) {
 	if changed(s.q.Exec(`UPDATE archive_requests SET notified=1 WHERE id=? AND notified=0 AND state='pending'`, c.ID)) != nil {
 		return
 	}
-	_, e := s.bot.SendMessage(ctx, &bot.SendMessageParams{ChatID: s.Owner, Text: fmt.Sprintf(msg, c.Path, c.Count, formatBytes(c.Bytes), formatBytes(c.Free)), ReplyMarkup: &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{keys}}})
+	m, e := s.bot.SendMessage(ctx, &bot.SendMessageParams{ChatID: s.Owner, Text: fmt.Sprintf(msg, c.Path, c.Count, formatBytes(c.Bytes), formatBytes(c.Free)), ReplyMarkup: &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{keys}}})
 	if e != nil {
 		_, _ = s.q.Exec(`UPDATE archive_requests SET notified=0 WHERE id=?`, c.ID)
+		return
+	}
+	if m != nil && m.ID > 0 {
+		s.recordArchivePrompt(c.ID, s.bot.ID(), s.Owner, m.ID)
 	}
 }
 func (s *service) decide(ctx context.Context, op, id string) error {

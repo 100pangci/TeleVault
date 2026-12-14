@@ -28,7 +28,9 @@ func buttons(j job, lang Lang) *models.InlineKeyboardMarkup {
 		add(text(lang, "button_resume"), string(ActionResume))
 		add(text(lang, "button_cancel"), string(ActionCancel))
 	case StateFailed, StateCancelled:
-		add(text(lang, "button_retry"), string(ActionRetry))
+		if !j.Cleaning {
+			add(text(lang, "button_retry"), string(ActionRetry))
+		}
 		if !j.Cleaned && !j.Cleaning {
 			add(text(lang, "button_clean"), "clean")
 		}
@@ -55,6 +57,12 @@ func (s *service) submit(ctx context.Context, user int64, src Source, confirm bo
 	}
 	sendCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	// A repeated link resolves to the same durable job. Do not create another
+	// interactive card or replace the handle used for status updates.
+	if j.Msg > 0 {
+		_, _ = s.bot.SendMessage(sendCtx, &bot.SendMessageParams{ChatID: user, Text: text(lang, "task_exists", j.ID)})
+		return nil
+	}
 	m, e := s.bot.SendMessage(sendCtx, &bot.SendMessageParams{
 		ChatID:      user,
 		Text:        describe(taskFrom(j, nil, 0, 0, 0), lang, false),
@@ -63,14 +71,24 @@ func (s *service) submit(ctx context.Context, user int64, src Source, confirm bo
 	if e != nil {
 		return nil // the durable task remains available in /tasks
 	}
-	_, e = s.q.Exec(`UPDATE jobs SET msg=? WHERE id=?`, m.ID, j.ID)
-	return e
+	if _, e = s.q.Exec(`UPDATE jobs SET msg=? WHERE id=?`, m.ID, j.ID); e != nil {
+		return e
+	}
+	// The worker may have changed state before Telegram returned the card ID.
+	if fresh, err := s.q.get(j.ID); err == nil &&
+		(fresh.State != j.State || fresh.Cleaned != j.Cleaned || fresh.Cleaning != j.Cleaning ||
+			describe(taskFrom(fresh, nil, 0, 0, 0), lang, false) != describe(taskFrom(j, nil, 0, 0, 0), lang, false)) {
+		s.notify(ctx, fresh)
+	}
+	return nil
 }
 
 func (s *service) notify(ctx context.Context, j job) {
 	if s.q.DB == nil || s.bot == nil || j.ID == "" {
 		return
 	}
+	s.messageMu.Lock()
+	defer s.messageMu.Unlock()
 	j, e := s.q.get(j.ID)
 	if e != nil || j.Msg == 0 || !slices.Contains(s.Users, j.User) {
 		return
@@ -78,12 +96,21 @@ func (s *service) notify(ctx context.Context, j job) {
 	lang := s.userLang(ctx, j.User)
 	nctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
-	_, _ = s.bot.EditMessageText(nctx, &bot.EditMessageTextParams{
+	markup := buttons(j, lang)
+	if markup == nil {
+		markup = emptyKeyboard()
+	}
+	_, err := s.bot.EditMessageText(nctx, &bot.EditMessageTextParams{
 		ChatID:      j.User,
 		MessageID:   j.Msg,
 		Text:        describe(taskFrom(j, nil, 0, 0, 0), lang, false),
-		ReplyMarkup: buttons(j, lang),
+		ReplyMarkup: markup,
 	})
+	if telegramBadRequest(err, "message to edit not found") {
+		// If the user removed the status card, a subsequent submission can
+		// recreate it without replacing the underlying task.
+		_, _ = s.q.ExecContext(ctx, `UPDATE jobs SET msg=0 WHERE id=? AND msg=?`, j.ID, j.Msg)
+	}
 }
 
 func (s *service) forward(m *models.Message) (Source, error) {
@@ -196,6 +223,23 @@ func (s *service) handle(ctx context.Context, b *bot.Bot, u *models.Update) {
 		_, _ = b.SendMessage(ctx, &bot.SendMessageParams{ChatID: user, Text: string(r[:min(len(r), 3500)])})
 	}
 	notice := ""
+	var archiveRequest, taskCard string
+	staleTaskCard := false
+	checkTaskCard := func(id string) error {
+		if !callback {
+			return nil
+		}
+		j, err := s.q.getOwned(ctx, user, id)
+		if err != nil {
+			return err
+		}
+		taskCard = j.ID
+		if j.Msg <= 0 || m.ID != j.Msg {
+			staleTaskCard = true
+			return fail(CodeConflict, errConflict)
+		}
+		return nil
+	}
 	run := func() error {
 		if textInput == "" {
 			src, e := s.forward(m)
@@ -284,7 +328,13 @@ func (s *service) handle(ctx context.Context, b *bot.Bot, u *models.Update) {
 			if !callback || user != s.Owner {
 				return errUnauthorized
 			}
-			notice = "✓"
+			archiveRequest = arg
+			s.recoverArchivePrompt(m, b, arg)
+			if cmd == "/storage_confirm" {
+				notice = text(lang, "ok_store_confirm")
+			} else {
+				notice = text(lang, "ok_store_decline")
+			}
 			return s.decide(ctx, cmd[1:], arg)
 		case "/flush":
 			if _, e := s.q.Exec("UPDATE jobs SET due=0,updated=unixepoch() WHERE state='WAITING_FOR_VOLUME'"); e != nil {
@@ -331,6 +381,9 @@ func (s *service) handle(ctx context.Context, b *bot.Bot, u *models.Update) {
 			if arg == "" {
 				return fail(CodeInvalid, invalid)
 			}
+			if e := checkTaskCard(arg); e != nil {
+				return e
+			}
 			t, e := s.Control(ctx, user, arg, action)
 			if e != nil {
 				return e
@@ -338,8 +391,13 @@ func (s *service) handle(ctx context.Context, b *bot.Bot, u *models.Update) {
 			notice = okText(lang, action, t.ID)
 		case "/clean":
 			ids := strings.Fields(arg)
-			if len(ids) == 0 {
+			if len(ids) == 0 || callback && len(ids) != 1 {
 				return fail(CodeInvalid, invalid)
+			}
+			if callback {
+				if e := checkTaskCard(ids[0]); e != nil {
+					return e
+				}
 			}
 			res, e := s.Clean(ctx, user, ids)
 			if e != nil {
@@ -372,6 +430,9 @@ func (s *service) handle(ctx context.Context, b *bot.Bot, u *models.Update) {
 		alert := false
 		if err != nil {
 			txt = errorText(lang, err)
+			if archiveRequest != "" && (ErrorCodeOf(err) == CodeInvalid || ErrorCodeOf(err) == CodeConflict) {
+				txt = text(lang, "prompt_closed")
+			}
 			alert = true
 		}
 		if txt == "" {
@@ -383,6 +444,20 @@ func (s *service) handle(ctx context.Context, b *bot.Bot, u *models.Update) {
 			Text:            string(r[:min(len(r), 190)]),
 			ShowAlert:       alert,
 		})
+		// Acknowledge the interaction first. Cleanup is best effort and must
+		// not turn a committed decision into a failed operation.
+		if archiveRequest != "" {
+			s.cleanArchivePrompts(ctx, archiveRequest)
+		}
+		if staleTaskCard && m.ID > 0 && hasCallback(m, u.CallbackQuery.Data) {
+			nctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+			_, _ = b.EditMessageReplyMarkup(nctx, &bot.EditMessageReplyMarkupParams{
+				ChatID: user, MessageID: m.ID, ReplyMarkup: emptyKeyboard(),
+			})
+			cancel()
+		} else if taskCard != "" && ErrorCodeOf(err) == CodeConflict {
+			s.notify(ctx, job{ID: taskCard})
+		}
 		return
 	}
 	if err != nil {

@@ -484,15 +484,25 @@ func TestForwardCorrelation(t *testing.T) {
 }
 
 type botRecorder struct {
-	mu     sync.Mutex
-	sent   []string
-	edited []string
-	markup []string
+	mu           sync.Mutex
+	sent         []string
+	edited       []string
+	markup       []string
+	methods      []string
+	deleted      []int
+	deleteChats  []int64
+	editedIDs    []int
+	editedMarkup []string
+	answered     []string
+	deleteError  string
 }
 
 func (r *botRecorder) handler(t *testing.T) http.HandlerFunc {
 	t.Helper()
 	return func(w http.ResponseWriter, req *http.Request) {
+		r.mu.Lock()
+		r.methods = append(r.methods, filepath.Base(req.URL.Path))
+		r.mu.Unlock()
 		switch {
 		case strings.HasSuffix(req.URL.Path, "/sendMessage"):
 			if e := req.ParseMultipartForm(1 << 20); e != nil {
@@ -507,17 +517,42 @@ func (r *botRecorder) handler(t *testing.T) http.HandlerFunc {
 			r.mu.Unlock()
 			w.Header().Set("Content-Type", "application/json")
 			fmt.Fprintf(w, `{"ok":true,"result":{"message_id":%d,"date":1,"chat":{"id":%d,"type":"private"},"text":"ok"}}`, id, chatID)
-		case strings.HasSuffix(req.URL.Path, "/editMessageText"):
+		case strings.HasSuffix(req.URL.Path, "/editMessageText"), strings.HasSuffix(req.URL.Path, "/editMessageReplyMarkup"):
 			if e := req.ParseMultipartForm(1 << 20); e != nil {
 				t.Errorf("editMessageText form: %v", e)
 			}
 			text := req.FormValue("text")
 			r.mu.Lock()
 			r.edited = append(r.edited, text)
+			id, _ := strconv.Atoi(req.FormValue("message_id"))
+			r.editedIDs = append(r.editedIDs, id)
+			r.editedMarkup = append(r.editedMarkup, req.FormValue("reply_markup"))
 			r.mu.Unlock()
 			w.Header().Set("Content-Type", "application/json")
 			fmt.Fprint(w, `{"ok":true,"result":true}`)
+		case strings.HasSuffix(req.URL.Path, "/deleteMessage"):
+			if e := req.ParseMultipartForm(1 << 20); e != nil {
+				t.Errorf("deleteMessage form: %v", e)
+			}
+			id, _ := strconv.Atoi(req.FormValue("message_id"))
+			chatID, _ := strconv.ParseInt(req.FormValue("chat_id"), 10, 64)
+			r.mu.Lock()
+			r.deleted = append(r.deleted, id)
+			r.deleteChats = append(r.deleteChats, chatID)
+			body := r.deleteError
+			r.mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			if body == "" {
+				body = `{"ok":true,"result":true}`
+			}
+			fmt.Fprint(w, body)
 		case strings.HasSuffix(req.URL.Path, "/answerCallbackQuery"):
+			if e := req.ParseMultipartForm(1 << 20); e != nil {
+				t.Errorf("answerCallbackQuery form: %v", e)
+			}
+			r.mu.Lock()
+			r.answered = append(r.answered, req.FormValue("text"))
+			r.mu.Unlock()
 			w.Header().Set("Content-Type", "application/json")
 			fmt.Fprint(w, `{"ok":true,"result":true}`)
 		default:

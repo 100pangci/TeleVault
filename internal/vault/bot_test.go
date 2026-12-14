@@ -97,3 +97,61 @@ MaxBytes=1024`, root)
 		}
 	}
 }
+
+func TestBotDuplicateTaskKeepsCanonicalCard(t *testing.T) {
+	s, b, q, rec := newBotService(t)
+	m := &models.Message{From: &models.User{ID: 9, LanguageCode: "en"},
+		Chat: models.Chat{ID: 9, Type: models.ChatTypePrivate}, ID: 1, Date: 1, Text: "https://t.me/channel/7"}
+	s.handle(t.Context(), b, &models.Update{Message: m})
+	s.handle(t.Context(), b, &models.Update{Message: m})
+	var id string
+	var msg int
+	must(t, q.QueryRow(`SELECT id,msg FROM jobs`).Scan(&id, &msg))
+	if msg != 11 {
+		t.Fatalf("canonical card overwritten: %d", msg)
+	}
+	rec.mu.Lock()
+	if len(rec.sent) != 2 || !strings.Contains(rec.sent[1], "Task already exists") ||
+		!strings.Contains(rec.markup[0], "pause ") || rec.markup[1] != "" {
+		t.Errorf("unexpected duplicate response: %v %v", rec.sent, rec.markup)
+	}
+	rec.mu.Unlock()
+	callback := func(messageID int) {
+		data := "pause " + id
+		cb := &models.CallbackQuery{ID: "cb", From: *m.From, Data: data,
+			Message: models.MaybeInaccessibleMessage{Type: models.MaybeInaccessibleMessageTypeMessage,
+				Message: &models.Message{ID: messageID, From: &models.User{ID: b.ID()}, Chat: m.Chat,
+					ReplyMarkup: &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{{Text: "Pause", CallbackData: data}}}}}}}
+		s.handle(t.Context(), b, &models.Update{CallbackQuery: cb})
+	}
+	// A stale card from an older release cannot operate on the task.
+	callback(99)
+	j, e := q.get(id)
+	must(t, e)
+	if j.State != StateQueued {
+		t.Fatal(j.State)
+	}
+	rec.mu.Lock()
+	if len(rec.editedIDs) != 1 || rec.editedIDs[0] != 99 || rec.editedMarkup[0] != `{"inline_keyboard":[]}` {
+		t.Errorf("stale keyboard not removed: %v %v", rec.editedIDs, rec.editedMarkup)
+	}
+	rec.mu.Unlock()
+	callback(msg)
+	j, e = q.get(id)
+	must(t, e)
+	if j.State != StatePaused {
+		t.Fatal(j.State)
+	}
+	_, e = q.Exec(`UPDATE jobs SET state='COMPLETED' WHERE id=?`, id)
+	must(t, e)
+	s.notify(t.Context(), j)
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	last := len(rec.editedIDs) - 1
+	if rec.editedIDs[last] != msg || rec.editedMarkup[last] != `{"inline_keyboard":[]}` || !strings.Contains(rec.edited[last], "Completed") {
+		t.Fatalf("completed card retained controls: %v %v %v", rec.editedIDs, rec.editedMarkup, rec.edited)
+	}
+	if buttons(job{ID: id, State: StateCancelled, Cleaning: true}, LangEN) != nil {
+		t.Fatal("cleanup-in-progress card offers an illegal retry")
+	}
+}

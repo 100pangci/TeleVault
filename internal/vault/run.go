@@ -161,6 +161,7 @@ func (s *service) runBot(ctx context.Context, v string, ready func(string)) erro
 		return nil
 	}
 	wg.Go(func() { s.downloads(ctx) })
+	wg.Go(func() { s.archivePromptLoop(ctx) })
 	slog.Info("TeleVault ready", "tdl", v)
 	b.Start(ctx)
 	return nil

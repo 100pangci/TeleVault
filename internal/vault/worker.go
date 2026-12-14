@@ -22,6 +22,8 @@ import (
 
 type service struct {
 	archiveMu   sync.RWMutex // exclude target edits during decisions and writes
+	promptMu    sync.Mutex   // serialize archive prompt cleanup
+	messageMu   sync.Mutex   // serialize task-card edits
 	progress    atomic.Pointer[archiveProgress]
 	probeTarget func(storage.Target) (storage.Status, error)
 	Config
