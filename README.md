@@ -11,7 +11,7 @@ Use Docker Compose or rootless Podman 5+ on Linux (`amd64` or `arm64`). Follow t
 - **Standalone:** run TeleVault and the independent v2rayN WebAPI 8.0.5 container. Only the proxy has an egress network.
 - **Existing proxy:** run TeleVault alone and attach the existing proxy to its internal network. Enter the WebAPI and SOCKS5 endpoints in the browser. Do not add host networking or an Internet route to TeleVault.
 
-Map private data, staging and the archive parent to `/data`, `/staging` and `/archive`. For Docker, set up the [bridge tunnel](docs/deployment.md#docker-ui-access--docker-网页入口) first. Open <http://127.0.0.1:8080> and immediately create the administrator password (12–256 characters). Set up the proxy and management key, sign into Telegram, configure the Bot token, owner and allowlist, choose staging limits and archive targets, run the checks and start the service.
+Map private data, staging and the archive parent to `/data`, `/staging` and `/archive`. Read the setup token from the first-start logs, open `http://NAS_IP:8086` and create the administrator password (12–256 characters). Set up the proxy and management key, sign into Telegram, configure the Bot token, owner and allowlist, choose staging limits and archive targets, run the checks and start the service.
 
 ## Storage and upgrades
 
@@ -50,8 +50,8 @@ The logged-in owner can send or forward documents, videos, audio and photos. The
 
 ## Security
 
-- Publish only `127.0.0.1:8080` unless a TLS reverse proxy or another container needs it. Never publish the management API or SOCKS ports.
-- For a non-local hostname, set `TV_HOST` to the exact Host header, including the port when present, or terminate TLS at a reverse proxy and preserve the original host.
+- The UI defaults to LAN port 8086. For local-only access set `TELEVAULT_BIND=127.0.0.1`. Never publish the management API or SOCKS ports.
+- For DNS names, set `TELEVAULT_UI_HOST` to a comma-separated list of trusted names; preserve the original Host at the reverse proxy. This protects against DNS rebinding.
 - To serve HTTPS directly, mount the certificate and key read-only and set `TV_TLS_CERT` and `TV_TLS_KEY`; both files must be readable by UID 10001.
 - Keep SELinux enforcing. Use `:z`/`:Z` labels on mounts and inspect AVCs, labels and UID mapping instead of disabling protections.
 - Keep the proxy on the internal network. Do not add host networking.

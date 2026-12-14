@@ -98,3 +98,25 @@ func TestAdminBoundary(t *testing.T) {
 	}
 	post("login", map[string]string{"Password": pass}, 429)
 }
+
+func TestTrustedHost(t *testing.T) {
+	for _, tc := range []struct {
+		host, allowed string
+		want          bool
+	}{
+		{"localhost:8086", "", true},
+		{"192.168.1.23:8086", "", true},
+		{"[2001:db8::1]:8086", "", true},
+		{"nas.local:8086", "nas.local", true},
+		{"example.com:443", "example.com:443", true},
+		{"example.com:444", "example.com:443", false},
+		{"evil.example:8086", "", false},
+		{"user@localhost:8086", "", false},
+		{"localhost:99999", "", false},
+		{"localhost:abc", "", false},
+	} {
+		if got := trustedHost(tc.host, tc.allowed); got != tc.want {
+			t.Errorf("trustedHost(%q, %q) = %v", tc.host, tc.allowed, got)
+		}
+	}
+}

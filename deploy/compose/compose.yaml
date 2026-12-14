@@ -35,7 +35,6 @@ services:
     environment:
       TV_LISTEN: ":8080"
       TV_DATA: /data
-      # Docker does not reliably publish ports on internal-only bridges.
       TV_HOST: "${TELEVAULT_UI_HOST:-}"
     volumes:
       - televault-data:/data
@@ -43,6 +42,20 @@ services:
       - televault-archive:/archive
     networks:
       - televault-internal
+
+  ui-forward:
+    image: ${TELEVAULT_IMAGE:-ghcr.io/100pangci/televault:latest}
+    command: [ui-forward]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "${TELEVAULT_BIND:-0.0.0.0}:${TELEVAULT_PORT:-8086}:8080"
+    networks:
+      - televault-internal
+      - televault-ingress
 
   v2rayn:
     image: ${V2RAYN_IMAGE:-ghcr.io/100pangci/televault-v2rayn:8.0.5}
@@ -64,10 +77,6 @@ services:
       V2RAYN_WEB_PROXY_PORT: "10808"
       V2RAYN_WEB_PROXY_LISTEN_ALL: "true"
       V2RAYN_WEB_AUTOSTART: "true"
-    ports:
-      # Management stays on host loopback. The SOCKS listener is only used on
-      # the internal network by the TeleVault container.
-      - "127.0.0.1:${TELEVAULT_WEBAPI_PORT:-5080}:5080"
     volumes:
       - televault-v2rayn-data:/data
     networks:
@@ -77,6 +86,8 @@ services:
       televault-egress: {}
 
 networks:
+  televault-ingress:
+    driver: bridge
   # Fixed names match the Quadlet units and the existing-proxy deployment.
   # The host can reach the bridge IP, but TeleVault has no default route.
   televault-internal:

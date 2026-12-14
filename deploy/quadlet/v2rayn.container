@@ -20,7 +20,6 @@ Environment=V2RAYN_WEB_API_KEY_FILE=/run/secrets/v2rayn_web_api_key
 Environment=V2RAYN_WEB_PROXY_PORT=10808
 Environment=V2RAYN_WEB_PROXY_LISTEN_ALL=true
 Environment=V2RAYN_WEB_AUTOSTART=true
-PublishPort=127.0.0.1:5080:5080
 
 [Service]
 Restart=always

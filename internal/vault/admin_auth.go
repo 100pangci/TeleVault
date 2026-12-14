@@ -10,6 +10,9 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/netip"
+	"net/url"
+	"strconv"
 	"os"
 	"path/filepath"
 	"strings"
@@ -205,11 +208,7 @@ func (m *management) handler() http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
-		host := r.Host
-		u := *r.URL
-		u.Host = host
-		name := u.Hostname()
-		if host == "" || (name != "127.0.0.1" && name != "localhost" && name != "::1" && host != os.Getenv("TV_HOST")) || (r.Method == "POST" && r.Header.Get("Content-Type") != "application/json") {
+		if !trustedHost(r.Host, os.Getenv("TV_HOST")) || (r.Method == "POST" && r.Header.Get("Content-Type") != "application/json") {
 			http.Error(w, "origin", 403)
 			return
 		}
@@ -283,4 +282,36 @@ func (m *management) initSetupToken() error {
 		slog.Info("Initial administrator setup token (keep secret)", "token", token)
 	}
 	return nil
+}
+
+// Hostnames must be explicitly trusted: accepting arbitrary DNS names lets an
+// attacker rebind their own domain to this server and bypass same-origin checks.
+// IP literals cannot be rebound and work with any published port.
+func trustedHost(host, allowed string) bool {
+	u, err := url.Parse("http://" + host)
+	if err != nil || u.Host != host || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.Hostname() == "" {
+		return false
+	}
+	if port := u.Port(); port != "" {
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 {
+			return false
+		}
+	} else if strings.HasSuffix(host, ":") {
+		return false
+	}
+	name := u.Hostname()
+	if strings.EqualFold(name, "localhost") {
+		return true
+	}
+	if ip, err := netip.ParseAddr(name); err == nil {
+		return ip.Zone() == ""
+	}
+	for _, entry := range strings.Split(allowed, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry != "" && (strings.EqualFold(host, entry) || strings.EqualFold(name, entry)) {
+			return true
+		}
+	}
+	return false
 }

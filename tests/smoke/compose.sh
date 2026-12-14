@@ -90,17 +90,16 @@ export TELEVAULT_DATA_HOST="$base/data"
 export TELEVAULT_STAGING_HOST="$base/staging"
 export TELEVAULT_ARCHIVE_HOST="$base/archive"
 export TELEVAULT_USERNS_MODE=host
-# Keep the Host and Origin used by a loopback SSH tunnel. Connect directly
-# to the isolated bridge IP from the Linux host, without granting egress.
-export TELEVAULT_UI_HOST=
-bridge_ip=
-curl() { command curl --noproxy '*' --connect-to "127.0.0.1:$port:$bridge_ip:8080" "$@"; }
+# Exercise the published host address, never the container bridge address.
+export TELEVAULT_BIND=0.0.0.0 TELEVAULT_PORT="$port"
+host_ip=$(hostname -I | awk '{print $1}')
+[[ -n $host_ip ]] || fail "no host IPv4 address"
 export TELEVAULT_IMAGE="$image"
 
 wait_ready() {
     local origin=$1
     for _ in {1..60}; do
-        if curl -fsS "$origin/api/session" -o "$base/session.json" 2>/dev/null; then
+        if curl --noproxy "*" -fsS "$origin/api/session" -o "$base/session.json" 2>/dev/null; then
             return 0
         fi
         sleep 1
@@ -112,15 +111,15 @@ wait_ready() {
 api_setup() {
     local origin=$1
     docker cp "$(docker compose -p "$project" -f "$active_compose" -f "$compose_host" ps -q televault):/data/setup-token" "$base/setup-token"
-    curl -fsS -c "$base/cookies" -H 'Content-Type: application/json' -H "Origin: $origin" \
+    curl --noproxy "*" -fsS -c "$base/cookies" -H 'Content-Type: application/json' -H "Origin: $origin" \
         -d "$(jq -n --rawfile token "$base/setup-token" '{Create:true, Password:"Smoke-Test-Password-2026", SetupToken:$token}')" \
         "$origin/api/login" >"$base/login.json"
     local csrf
     csrf=$(jq -er '.CSRF | select(length > 0)' "$base/login.json") || fail "login did not return a CSRF token"
-    curl -fsS -b "$base/cookies" -H 'Content-Type: application/json' -H "Origin: $origin" -H "X-CSRF: $csrf" \
+    curl --noproxy "*" -fsS -b "$base/cookies" -H 'Content-Type: application/json' -H "Origin: $origin" -H "X-CSRF: $csrf" \
         -d '{"Targets":[{"Name":"archive","Path":"/archive","Strategy":"direct","Device":"","FSType":"","MinFree":0}]}' \
         "$origin/api/storage_save" >"$base/save.json"
-    curl -fsS -b "$base/cookies" -H 'Content-Type: application/json' -H "Origin: $origin" -H "X-CSRF: $csrf" \
+    curl --noproxy "*" -fsS -b "$base/cookies" -H 'Content-Type: application/json' -H "Origin: $origin" -H "X-CSRF: $csrf" \
         -d '{}' "$origin/api/storage" >"$base/storage.json"
     jq -e '.Targets[] | select(.Name == "archive" and .Path == "/archive" and .Strategy == "direct")' \
         "$base/storage.json" >/dev/null || fail "direct /archive target was not saved"
@@ -130,14 +129,14 @@ api_setup() {
 
 check_common() {
     local file=$1
-    local origin="http://127.0.0.1:$port"
+    local origin="http://$host_ip:$port"
     local id
     id=$(docker compose -p "$project" -f "$file" -f "$compose_host" ps -q televault)
     [[ -n $id ]] || fail "TeleVault container was not created"
-    bridge_ip=$(docker inspect -f '{{(index .NetworkSettings.Networks "televault-internal").IPAddress}}' "$id")
-    [[ -n $bridge_ip ]] || fail "missing internal bridge IP"
     wait_ready "$origin"
-    curl -fsS "$origin/" -o "$base/index.html"
+    curl --noproxy "*" -fsS "http://127.0.0.1:$port/api/session" >/dev/null
+    [[ $(curl --noproxy "*" -s -o /dev/null -w "%{http_code}" -H "Host: attacker.example" "$origin/api/session") == 403 ]] || fail "untrusted Host accepted"
+    curl --noproxy "*" -fsS "$origin/" -o "$base/index.html"
     grep -q 'id="app"' "$base/index.html" || fail "embedded web interface is missing"
     api_setup "$origin"
     test -s "$TELEVAULT_DATA_HOST/tasks.db" || fail "Compose deployment did not persist /data/tasks.db"
@@ -152,6 +151,17 @@ check_common() {
     [[ $(docker network inspect -f '{{.Internal}}' televault-internal) == true ]] ||
         fail "televault-internal is not isolated"
     [[ $(docker inspect -f '{{.State.Running}}' "$id") == true ]] || fail "TeleVault stopped"
+    # A real process in TeleVault's network namespace cannot dial the public
+    # Internet or the forwarder's separate ingress-network address.
+    forward=$(docker compose -p "$project" -f "$file" -f "$compose_host" ps -q ui-forward)
+    ingress_ip=$(docker inspect -f '{{range $name, $net := .NetworkSettings.Networks}}{{if ne $name "televault-internal"}}{{$net.IPAddress}}{{end}}{{end}}' "$forward")
+    [[ -n $ingress_ip ]] || fail "forwarder missing ingress address"
+    if docker run --rm --network "container:$id" alpine:3.22 sh -c "wget -q -T 3 -O /dev/null http://$ingress_ip:8080"; then
+        fail "TeleVault can reach the forwarder ingress network"
+    fi
+    if docker run --rm --network "container:$id" alpine:3.22 sh -c 'wget -q -T 3 -O /dev/null http://1.1.1.1'; then
+        fail "TeleVault has direct external connectivity"
+    fi
 }
 
 if [[ $mode != independent ]]; then

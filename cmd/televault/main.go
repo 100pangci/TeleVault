@@ -28,7 +28,9 @@ func main() {
 		fmt.Println("TeleVault", version)
 	}
 	var e error
-	if flag.Arg(0) == "serve" || flag.NArg() == 0 {
+	if flag.Arg(0) == "ui-forward" {
+		e = forwardUI(ctx)
+	} else if flag.Arg(0) == "serve" || flag.NArg() == 0 {
 		e = vault.Serve(ctx, *path)
 	} else {
 		var c vault.Config

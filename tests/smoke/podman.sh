@@ -66,16 +66,18 @@ $engine run -d --name "$name" --read-only \
     --cap-drop=ALL --security-opt no-new-privileges \
     --userns=keep-id:uid=10001,gid=10001 \
     --network televault-internal \
-    -p "127.0.0.1:$port:8080" \
+    -p "0.0.0.0:$port:8080" \
     -v "$base/data:/data:Z" \
     -v "$base/staging:/staging:z" \
     -v "$base/archive:/archive:z,rslave" \
     "$image" >/dev/null
 running=1
 
-origin="http://127.0.0.1:$port"
+host_ip=$(hostname -I | awk '{print $1}')
+[[ -n $host_ip ]] || fail "no host IPv4 address"
+origin="http://$host_ip:$port"
 for _ in {1..60}; do
-    if curl -fsS "$origin/api/session" -o "$base/session.json" 2>/dev/null; then break; fi
+    if curl --noproxy "*" -fsS "$origin/api/session" -o "$base/session.json" 2>/dev/null; then break; fi
     sleep 1
 done
 jq -e '.Create == true' "$base/session.json" >/dev/null || fail "web interface did not start"
@@ -96,17 +98,17 @@ read -r device fstype <<<"$(findmnt -n -o MAJ:MIN,FSTYPE -T "$base/archive/disk"
 [[ $device =~ ^[0-9]+:[0-9]+$ && $fstype == tmpfs ]] ||
     fail "cannot read the tmpfs mount basis: $device $fstype"
 
-curl -fsS -c "$base/cookies" -H 'Content-Type: application/json' -H "Origin: $origin" \
+curl --noproxy "*" -fsS -c "$base/cookies" -H 'Content-Type: application/json' -H "Origin: $origin" \
     -d "$(jq -n --rawfile token "$base/data/setup-token" '{Create:true, Password:"Smoke-Test-Password-2026", SetupToken:$token}')" \
     "$origin/api/login" >"$base/login.json"
 csrf=$(jq -er '.CSRF | select(length > 0)' "$base/login.json") || fail "login did not return a CSRF token"
-curl -fsS -b "$base/cookies" -H 'Content-Type: application/json' -H "Origin: $origin" -H "X-CSRF: $csrf" \
+curl --noproxy "*" -fsS -b "$base/cookies" -H 'Content-Type: application/json' -H "Origin: $origin" -H "X-CSRF: $csrf" \
     -d "{\"Targets\":[{\"Name\":\"disk\",\"Path\":\"/archive/disk\",\"Strategy\":\"mount_auto\",\"Device\":\"$device\",\"FSType\":\"$fstype\",\"MinFree\":0}]}" \
     "$origin/api/storage_save" >"$base/save.json"
 
 ready=false
 for _ in {1..30}; do
-    curl -fsS -b "$base/cookies" -H 'Content-Type: application/json' -H "Origin: $origin" -H "X-CSRF: $csrf" \
+    curl --noproxy "*" -fsS -b "$base/cookies" -H 'Content-Type: application/json' -H "Origin: $origin" -H "X-CSRF: $csrf" \
         -d '{}' "$origin/api/storage" >"$base/storage.json"
     if jq -e '.Status.disk.Ready == true' "$base/storage.json" >/dev/null; then
         ready=true

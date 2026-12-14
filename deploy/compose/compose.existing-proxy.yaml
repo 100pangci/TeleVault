@@ -6,7 +6,7 @@
 #   docker network connect --alias v2rayn televault-internal <proxy-container>
 #   docker compose -f deploy/compose/compose.existing-proxy.yaml up -d
 #
-# Access the bridge IP via an SSH tunnel; see docs/deployment.md.
+# Access http://NAS_IP:8086; see docs/deployment.md.
 # The proxy must listen on port 10808 (SOCKS5) and expose its WebAPI on 5080
 # inside the network, or you must change the endpoints in the first-run web
 # interface. The proxy keeps its own egress; TeleVault is not attached to it.
@@ -34,7 +34,6 @@ services:
     environment:
       TV_LISTEN: ":8080"
       TV_DATA: /data
-      # Docker does not reliably publish ports on internal-only bridges.
       TV_HOST: "${TELEVAULT_UI_HOST:-}"
     volumes:
       - televault-data:/data
@@ -43,7 +42,23 @@ services:
     networks:
       - televault-internal
 
+  ui-forward:
+    image: ${TELEVAULT_IMAGE:-ghcr.io/100pangci/televault:latest}
+    command: [ui-forward]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "${TELEVAULT_BIND:-0.0.0.0}:${TELEVAULT_PORT:-8086}:8080"
+    networks:
+      - televault-internal
+      - televault-ingress
+
 networks:
+  televault-ingress:
+    driver: bridge
   # Created by the operator (or by the independent deployment). The fixed name
   # matches the Quadlet network and the documented proxy endpoint v2rayn:10808.
   televault-internal:

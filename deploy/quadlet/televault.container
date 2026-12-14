@@ -17,10 +17,10 @@ Group=%G
 NoNewPrivileges=true
 DropCapability=all
 ReadOnly=true
-# Rootless Podman publishes this loopback port with the default rootlessport
+# Rootless Podman publishes this port with the default rootlessport
 # forwarder even though the only network is internal. If containers.conf sets
 # rootless_port_forwarder="pasta", change it back to "rootlessport".
-PublishPort=127.0.0.1:8080:8080
+PublishPort=0.0.0.0:8086:8080
 Volume=%h/.local/share/televault/data:/data:Z
 Volume=%h/.local/share/televault/staging:/staging:z
 # Default direct archive target. Archived files are written below /archive;
@@ -36,9 +36,8 @@ Environment=TV_DATA=/data
 # mount_confirm. The device and filesystem type are probed by the application.
 #Volume=%h/.local/share/televault/media:/archive/media:z
 
-# Optional: accept an additional Host header, for example behind a reverse
-# proxy. The default only accepts localhost, 127.0.0.1 and [::1]. Include the
-# port when the browser sends one, for example TV_HOST=televault.example:8443.
+# Optional comma-separated trusted DNS names (or exact host:port entries).
+# IP literals and localhost are accepted without configuration.
 #Environment=TV_HOST=televault.example
 
 # Optional: terminate TLS in TeleVault instead of a reverse proxy. Mount the
