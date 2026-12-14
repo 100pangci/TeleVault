@@ -12,9 +12,15 @@ test("embedded assets contain no CDN, remote fonts or dynamic theme runtime", ()
       /@font-face|@import\s|url\(\s*["']?(?:https?:)?\/\//i,
     );
   }
-  expect(readFileSync("dist/index.html", "utf8")).not.toMatch(
-    /(?:src|href)\s*=\s*["'](?:https?:)?\/\//i,
+  const html = readFileSync("dist/index.html", "utf8");
+  expect(html).toContain('href="/favicon.svg"');
+  const favicon = readFileSync("dist/favicon.svg", "utf8");
+  expect(favicon).toBe(readFileSync("public/favicon.svg", "utf8"));
+  expect(favicon).not.toMatch(
+    /<script|<foreignObject|\s(?:href|src|on\w+)\s*=/i,
   );
+  expect(Buffer.byteLength(favicon)).toBeLessThan(2048);
+  expect(html).not.toMatch(/(?:src|href)\s*=\s*["'](?:https?:)?\/\//i);
   const notices = readFileSync("dist/licenses.md", "utf8");
   expect(notices).toContain("beercss - 5.0.3 (MIT)");
   expect(notices).not.toContain("material-dynamic-colors");

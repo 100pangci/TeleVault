@@ -17,7 +17,8 @@ service, or additional UI framework is needed.
   the main content moves with the rail. The mobile navigation trigger sits in
   the app bar, and the drawer starts below it without obscuring page actions.
   Language, theme, logout and navigation use compact 44px icon controls,
-  with a single 60px mobile bar. The language and theme menus show the current
+  with a single 60px mobile bar. The browser tab uses a local, embedded
+  SVG favicon based on the same teal Vault brand mark. The language and theme menus show the current
   selection and use the same accessible, theme-aware listbox as other forms.
   Wide workspaces and centered settings pages use different content measures.
 - The dashboard separates current activity, lifetime file totals, storage,
@@ -80,12 +81,14 @@ the polish comparison.
 | --- | ---: | ---: | ---: | ---: |
 | JavaScript | 137,751 | 172,549 | 177,375 | 182,825 |
 | CSS | 24,551 | 36,127 | 43,846 | 45,482 |
-| HTML | 394 | 440 | 440 | 440 |
+| HTML | 394 | 440 | 440 | 517 |
+| Favicon (local SVG) | 0 | 0 | 0 | 820 |
 | Initial theme script | 0 | 239 | 239 | 239 |
 | Bundled license notices | 7,718 | 7,718 | 7,718 | 7,718 |
-| **Embedded total** | **170,414** | **217,073** | **229,618** | **236,704** |
+| **Embedded total** | **170,414** | **217,073** | **229,618** | **237,601** |
 
-No additional runtime dependency, image or font assets are shipped.
+No additional runtime dependency or font assets are shipped. The 820-byte
+SVG favicon uses the existing licensed Lucide Vault glyph.
 The screenshots are documentation, not embedded resources.
 
 ## Real service screenshots

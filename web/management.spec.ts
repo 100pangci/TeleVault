@@ -97,6 +97,25 @@ test("setup, validation, durable progress and session protection", async ({
   page,
 }) => {
   await expect(page.getByTestId("setup-progress")).toBeVisible();
+  const icon = page.locator('head link[rel="icon"]');
+  await expect(icon).toHaveAttribute("href", "/favicon.svg");
+  // Fetch without an administrator cookie, then decode through the actual CSP.
+  const iconResponse = await fetch(url + "/favicon.svg");
+  expect(iconResponse.status).toBe(200);
+  expect(iconResponse.headers.get("content-type")).toContain("image/svg+xml");
+  expect(
+    await page.evaluate(async () => {
+      const link = document.querySelector<HTMLLinkElement>('link[rel="icon"]')!;
+      const image = new Image();
+      image.src = link.href;
+      await image.decode();
+      return {
+        width: image.naturalWidth,
+        height: image.naturalHeight,
+        origin: new URL(image.src).origin,
+      };
+    }),
+  ).toEqual({ width: 32, height: 32, origin: url });
   await page.screenshot({
     animations: "disabled",
     path: test.info().outputPath("wizard.png"),

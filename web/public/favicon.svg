@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <title>TeleVault</title>
+  <path fill="#8cdfc3" d="M12 0h8a12 12 0 0 1 12 12v8a12 12 0 0 1-12 12H5a5 5 0 0 1-5-5V12A12 12 0 0 1 12 0Z"/>
+  <!-- Vault glyph from Lucide (ISC); see bundled licenses.md. -->
+  <g transform="translate(4 4)" fill="none" stroke="#00382b" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="3" y="3" width="18" height="18" rx="2"/>
+    <path d="m7.9 7.9 2.7 2.7m2.8 0 2.7-2.7M7.9 16.1l2.7-2.7m2.8 0 2.7 2.7"/>
+    <circle cx="7.5" cy="7.5" r=".5" fill="#00382b"/>
+    <circle cx="16.5" cy="7.5" r=".5" fill="#00382b"/>
+    <circle cx="7.5" cy="16.5" r=".5" fill="#00382b"/>
+    <circle cx="16.5" cy="16.5" r=".5" fill="#00382b"/>
+    <circle cx="12" cy="12" r="2"/>
+  </g>
+</svg>
