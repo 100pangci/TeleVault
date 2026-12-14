@@ -280,3 +280,153 @@ test("historical usage and paginated event history", async ({ page }) => {
     "Management service started",
   );
 });
+
+test("daily dashboard and storage prioritize operations on desktop and mobile", async ({
+  page,
+}) => {
+  const closeEnough = (a: number, b: number) =>
+    expect(Math.abs(a - b)).toBeLessThan(0.1);
+  const settle = async () => {
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.waitForFunction(
+      () =>
+        window.scrollY === 0 && !document.querySelector(".page-enter-active"),
+    );
+  };
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.getByLabel("Theme").selectOption("light");
+  await settle();
+  await expect(page.getByTestId("setup-progress")).toHaveCount(0);
+  const mounts = page.locator("#storage-mounts");
+  const requests = page.locator("#storage-requests");
+  const targets = page.locator("#storage-targets");
+  const m = (await mounts.boundingBox())!;
+  const r = (await requests.boundingBox())!;
+  const c = (await targets.boundingBox())!;
+  closeEnough(m.y, r.y);
+  closeEnough(m.height, r.height);
+  expect(c.y).toBeGreaterThan(m.y + m.height);
+  await page.screenshot({
+    path: test.info().outputPath("daily-storage.png"),
+    animations: "disabled",
+    fullPage: true,
+  });
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  for (const [name, filename] of [
+    ["Connect v2rayN", "daily-proxy-connection"],
+    ["Telegram account", "daily-telegram"],
+    ["Telegram Bot", "daily-bot"],
+    ["Authorized users", "daily-users"],
+    ["Staging", "daily-staging"],
+    ["Environment checks", "daily-checks"],
+    ["Services", "daily-services"],
+  ]) {
+    await nav(page, name);
+    await expect(page.locator("h1")).toHaveText(name);
+    await settle();
+    await expect(page.getByTestId("setup-progress")).toHaveCount(0);
+    await page.screenshot({
+      path: test.info().outputPath(filename + ".png"),
+      animations: "disabled",
+      fullPage: true,
+    });
+    if (name === "Telegram account") {
+      const signout = page.getByRole("button", { name: "Sign out locally" });
+      await signout.click();
+      const dialog = page.getByRole("dialog");
+      await expect(dialog).toBeVisible();
+      await expect(
+        dialog.getByRole("button", { name: "Cancel" }),
+      ).toBeFocused();
+      await page.screenshot({
+        path: test.info().outputPath("daily-confirmation.png"),
+        animations: "disabled",
+      });
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await expect(dialog).not.toBeVisible();
+      await expect(signout).toBeFocused();
+    }
+  }
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await nav(page, "Overview");
+  await expect(page.locator(".usage-metric").first()).toContainText("5.0 MiB");
+  await expect(page.locator(".usage-metric").last()).toContainText("2.0 MiB");
+  await expect(page.locator(".dashboard-storage .data-row")).toHaveCount(3);
+  await settle();
+  expect(
+    (await page.locator(".dashboard-storage").boundingBox())!.y,
+  ).toBeLessThan(600);
+  await page.screenshot({
+    path: test.info().outputPath("daily-overview-light.png"),
+    animations: "disabled",
+    fullPage: true,
+  });
+  await page.getByLabel("Theme").selectOption("dark");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.screenshot({
+    path: test.info().outputPath("daily-overview-dark.png"),
+    animations: "disabled",
+    fullPage: true,
+  });
+
+  // Preserve the two-column rhythm and move the mobile menu outside content.
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 640 });
+    const main = (await page.locator(".main-content").boundingBox())!;
+    const bar = (await page.locator(".app-bar").boundingBox())!;
+    const menu = page.getByRole("button", { name: "Menu", exact: true });
+    const button = (await menu.boundingBox())!;
+    expect(button.y + button.height).toBeLessThanOrEqual(bar.y + bar.height);
+    expect(main.y).toBeGreaterThanOrEqual(bar.y + bar.height);
+    for (const selector of [
+      ".metric-grid > .metric-card",
+      ".usage-grid > .usage-metric",
+    ]) {
+      // Compare both cards in the same layout frame, not across a live update.
+      const [first, second] = await page
+        .locator(selector)
+        .evaluateAll((cards) =>
+          cards.slice(0, 2).map((card) => {
+            const { x, y, width, height } = card.getBoundingClientRect();
+            return { x, y, width, height };
+          }),
+        );
+      closeEnough(first.y, second.y);
+      closeEnough(first.height, second.height);
+      expect(second.x).toBeGreaterThan(first.x + first.width);
+    }
+    await menu.click();
+    await expect(page.locator("nav")).toBeVisible();
+    await expect(menu).toHaveAttribute("aria-expanded", "true");
+    const drawer = (await page.locator("nav").boundingBox())!;
+    closeEnough(drawer.y, bar.y + bar.height);
+    if (width === 390)
+      await page.screenshot({
+        path: test.info().outputPath("daily-drawer.png"),
+        animations: "disabled",
+      });
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveAttribute("aria-expanded", "false");
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(width);
+  }
+  await nav(page, "Storage targets");
+  await settle();
+  expect((await requests.boundingBox())!.y).toBeGreaterThan(
+    (await mounts.boundingBox())!.y + (await mounts.boundingBox())!.height,
+  );
+  expect((await targets.boundingBox())!.y).toBeGreaterThan(
+    (await requests.boundingBox())!.y + (await requests.boundingBox())!.height,
+  );
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(320);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot({
+    path: test.info().outputPath("daily-storage-mobile.png"),
+    animations: "disabled",
+    fullPage: true,
+  });
+});

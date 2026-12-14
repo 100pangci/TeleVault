@@ -27,7 +27,7 @@ TeleVault 是运行在 Linux 上的 Telegram 媒体归档服务。一个非 root
 
 ## 网页与 Bot 使用
 
-响应式控制台采用 Material 3 Expressive 风格，提供分组导航和跟随系统、浅色、深色主题。见[实际界面截图与设计系统](docs/webui/README.md)。
+响应式控制台采用 Material 3 Expressive 风格，提供紧凑的实时与累计统计仪表盘、以挂载和归档审批为优先的存储管理、分组导航和跟随系统、浅色、深色主题。见[实际界面截图与设计系统](docs/webui/README.md)。
 
 仅限白名单私聊。每行一条消息链接，最多 10 条。历史下载必须指定 ID 范围（最多 10000 个 ID）或 UTC 日期（最多 31 个日历日），点击确认后执行。`/history` 的链接末尾数字代表话题。文件类型按扩展名筛选。`/node` 仅限 Owner。
 

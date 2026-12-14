@@ -27,7 +27,7 @@ Define multiple targets and select the default for new jobs. For removable disks
 
 ## Web interface and bot usage
 
-The responsive console uses Material 3 Expressive-inspired styling, grouped navigation, and system/light/dark themes. See the [actual WebUI screenshots and design system](docs/webui/README.md).
+The responsive console uses Material 3 Expressive-inspired styling, a compact live and lifetime dashboard, operation-first storage management, grouped navigation, and system/light/dark themes. See the [actual WebUI screenshots and design system](docs/webui/README.md).
 
 Private chats from allowed users only. Send up to ten links, one per line. History requires confirmation plus either an inclusive ID range (up to 10,000 IDs) or UTC dates (up to 31 calendar days). In `/history` a trailing number identifies a topic. Filters match filename extensions. Only the owner can manage nodes.
 

@@ -259,12 +259,15 @@ function when(value: number | string) {
     ? String(value)
     : date.toLocaleString(lang.value);
 }
-const sectionLinks = computed(() => [
-  ["targets", t("目标配置", "Target configuration", "目標設定")],
-  ["mounts", t("挂载状态", "Mount status", "掛載狀態")],
-  ["requests", t("归档审批", "Archive approvals", "歸檔審批")],
-  ["files", t("文件记录", "File records", "檔案記錄")],
-]);
+const sectionLinks = computed(
+  () =>
+    [
+      ["mounts", t("挂载状态", "Mount status", "掛載狀態"), HardDrive],
+      ["requests", t("归档审批", "Archive approvals", "歸檔審批"), ListChecks],
+      ["targets", t("目标配置", "Target configuration", "目標設定"), FileBox],
+      ["files", t("文件记录", "File records", "檔案記錄"), Archive],
+    ] as const,
+);
 function jump(id: string) {
   const section = document.getElementById("storage-" + id);
   section?.focus({ preventScroll: true });
@@ -309,276 +312,318 @@ watch(
     :aria-label="t('存储分区', 'Storage sections', '儲存分區')"
   >
     <button
-      v-for="[id, title] in sectionLinks"
+      v-for="[id, title, icon] in sectionLinks"
       :key="id"
-      class="tonal"
+      class="plain"
       @click="jump(id)"
     >
-      {{ title }}
+      <component :is="icon" aria-hidden="true" />{{ title }}
     </button>
   </div>
-  <div class="storage-section" id="storage-targets" tabindex="-1">
-    <div class="row">
-      <HardDrive aria-hidden="true" />
-      <h2>{{ t("存储目标", "Storage targets", "儲存目標") }}</h2>
-      <span class="spacer"></span>
-      <button class="tonal" @click="add">
-        <Plus aria-hidden="true" />{{
-          t("添加目标", "Add target", "新增目標")
-        }}</button
-      ><button class="tonal" @click="run(refresh, $event)">
-        <RefreshCw aria-hidden="true" />{{ t("刷新", "Refresh", "重新整理") }}
-      </button>
-    </div>
-    <p>
-      <small>{{
-        t(
-          "direct 可使用 /archive 或其下级目录；mount_auto 与 mount_confirm 必须使用 /archive 的子目录，并填写设备号 major:minor 和文件系统类型。",
-          "direct may use /archive or a subdirectory; mount_auto and mount_confirm require a subdirectory below /archive plus a major:minor device and filesystem type.",
-          "direct 可使用 /archive 或其下級目錄；mount_auto 與 mount_confirm 必須使用 /archive 的子目錄，並填寫裝置號 major:minor 和檔案系統類型。",
-        )
-      }}</small>
-    </p>
-    <p v-if="!draft.length">
-      {{
-        t(
-          "尚未配置存储目标",
-          "No storage targets configured",
-          "尚未設定儲存目標",
-        )
-      }}
-    </p>
-    <p class="problem" v-if="!draft.length">
-      {{
-        t(
-          "至少需要一个存储目标",
-          "At least one storage target is required",
-          "至少需要一個儲存目標",
-        )
-      }}
-    </p>
-    <article v-for="(item, i) in draft" :key="i" data-testid="target">
-      <div class="row">
-        <strong>{{ item.Name || t("未命名", "Unnamed", "未命名") }}</strong>
-        <span class="badge">{{ strategyLabel(item.Strategy) }}</span>
-        <span class="spacer"></span>
-        <button class="danger" @click="draft.splice(i, 1)">
-          {{ t("移除", "Remove", "移除") }}
-        </button>
-      </div>
-      <div class="grid">
-        <label
-          >{{ t("名称", "Name", "名稱")
-          }}<input
-            v-model.trim="item.Name"
-            pattern="[A-Za-z0-9_-]{1,64}"
-            required
-        /></label>
-        <label
-          >{{ t("策略", "Strategy", "策略")
-          }}<select v-model="item.Strategy" @change="changed(item)">
-            <option v-for="s in strategies" :key="s.value" :value="s.value">
-              {{ s.label }}
-            </option>
-          </select></label
-        >
-        <label
-          >{{ t("路径", "Path", "路徑")
-          }}<input
-            v-model.trim="item.Path"
-            :placeholder="ARCHIVE + '/' + (item.Name || 'media')"
-            required
-        /></label>
-        <label v-if="isMount(item.Strategy)"
-          >{{ t("设备号", "Device", "裝置號")
-          }}<input v-model.trim="item.Device" placeholder="8:1" required
-        /></label>
-        <label v-if="isMount(item.Strategy)"
-          >{{ t("文件系统", "Filesystem", "檔案系統")
-          }}<input v-model.trim="item.FSType" placeholder="ext4" required
-        /></label>
-        <CapacityField
-          :label="t('最低可用空间', 'Minimum free space', '最低可用空間')"
-          v-model="item.MinFree"
-          :exact="view?.MinFreeExact?.[item.Name]"
-        />
-      </div>
-      <p class="problem" v-for="issue in errors[i]" :key="issue">{{ issue }}</p>
-    </article>
-    <div class="row">
-      <button :disabled="!canSave" @click="run(save, $event)">
-        {{ t("保存目标", "Save targets", "儲存目標設定") }}</button><small
-        v-if="dirty"
-        >{{ t("有未保存的更改", "Unsaved changes", "有未儲存的變更") }}</small
-      >
-    </div>
-  </div>
-  <div class="storage-section" id="storage-mounts" tabindex="-1">
-    <div class="row">
-      <HardDrive aria-hidden="true" />
-      <h2>{{ t("运行状态", "Live status", "執行狀態") }}</h2>
-    </div>
-    <EmptyState
-      v-if="!names.length"
-      :title="t('暂无运行状态', 'No live status', '暫無執行狀態')"
-    />
-    <div class="grid">
-      <article
-        v-for="name in names"
-        :key="'status-' + name"
-        data-testid="status"
-      >
-        <div class="row">
-          <strong>{{ name }}</strong>
-          <span class="badge" v-if="target(name)">{{
-            strategyLabel(target(name)?.Strategy || "")
-          }}</span>
-          <StatusBadge
-            :tone="
-              status(name)?.Ready
-                ? 'success'
-                : status(name)
-                  ? 'error'
-                  : 'neutral'
-            "
-            >{{ mountLabel(name) }}</StatusBadge
-          >
-        </div>
-        <p>
-          {{ bytes(status(name)?.Free) }} / {{ bytes(status(name)?.Total) }} ·
-          {{ status(name)?.Device || "—" }} · {{ status(name)?.FSType || "—" }}
-        </p>
-        <small
-          v-if="
-            target(name) &&
-            isMount(target(name)!.Strategy) &&
-            status(name)?.Ready
-          "
-          >{{ t("已验证挂载", "Verified mount", "已驗證掛載") }}</small
-        >
-        <ProgressBar
-          :value="
-            status(name)?.Total != null && status(name)?.Free != null
-              ? Math.max(0, status(name)!.Total - status(name)!.Free)
-              : undefined
-          "
-          :max="status(name)?.Total"
-          :label="t('已用容量', 'Used capacity', '已用容量')"
-        />
-        <p class="problem" v-if="mismatched(name, status(name))">
-          {{
-            t(
-              "设备或文件系统与配置不符",
-              "Device or filesystem differs from the configuration",
-              "裝置或檔案系統與設定不符",
-            )
-          }}
-        </p>
-      </article>
-    </div>
-  </div>
-  <div class="storage-section" id="storage-requests" tabindex="-1">
-    <div class="row">
-      <ListChecks aria-hidden="true" />
-      <h2>{{ t("归档请求", "Archive requests", "歸檔請求") }}</h2>
-      <span class="badge"
-        >{{ requests.filter((r) => r.State === "pending").length }}
-        {{ t("待审批", "pending", "待審批") }}</span
-      >
-      <span class="spacer" />
-      <button
-        class="tonal"
-        @click="
-          run(async () => {
-            if (await requestAllArchives()) await refresh();
-          }, $event)
-        "
-      >
-        <Archive aria-hidden="true" />{{
-          t("全部归档", "Archive all", "全部歸檔")
-        }}
-      </button>
-    </div>
-    <EmptyState
-      v-if="!requests.length"
-      :title="t('暂无归档请求', 'No archive requests', '暫無歸檔請求')"
-    />
-    <article
-      v-for="request in requests"
-      :key="request.ID"
-      data-testid="request"
+  <div class="storage-layout">
+    <section
+      class="panel storage-section storage-mounts"
+      id="storage-mounts"
+      tabindex="-1"
     >
       <div class="row">
-        <strong>{{ request.ID }}</strong>
-        <span class="badge">{{ request.Target }}</span>
-        <StatusBadge :state="request.State">{{
-          requestLabel(request.State)
-        }}</StatusBadge>
+        <HardDrive aria-hidden="true" />
+        <h2>{{ t("运行状态", "Live status", "執行狀態") }}</h2>
       </div>
-      <p>{{ request.Path }}</p>
-      <p>
-        {{ t("文件", "Files", "檔案") }} {{ request.Count }} ·
-        {{ bytes(request.Bytes) }} ·
-        {{ t("请求时可用", "Free at request", "請求時可用") }}
-        {{ bytes(request.Free) }}
-      </p>
-      <div class="row" v-if="request.State === 'pending'">
-        <button @click="run(() => decide('confirm', request.ID), $event)">
-          {{ t("批准", "Confirm", "批准") }}</button><button
-          class="danger"
-          @click="run(() => decide('decline', request.ID), $event)"
+      <EmptyState
+        v-if="!names.length"
+        :title="t('暂无运行状态', 'No live status', '暫無執行狀態')"
+      />
+      <div class="storage-status-list">
+        <article
+          v-for="name in names"
+          :key="'status-' + name"
+          data-testid="status"
         >
-          {{ t("拒绝", "Decline", "拒絕") }}
-        </button>
+          <div class="row">
+            <strong>{{ name }}</strong>
+            <span class="badge" v-if="target(name)">{{
+              strategyLabel(target(name)?.Strategy || "")
+            }}</span>
+            <StatusBadge
+              :tone="
+                status(name)?.Ready
+                  ? 'success'
+                  : status(name)
+                    ? 'error'
+                    : 'neutral'
+              "
+              >{{ mountLabel(name) }}</StatusBadge
+            >
+          </div>
+          <p>
+            {{ bytes(status(name)?.Free) }} / {{ bytes(status(name)?.Total) }} ·
+            {{ status(name)?.Device || "—" }} ·
+            {{ status(name)?.FSType || "—" }}
+          </p>
+          <small
+            v-if="
+              target(name) &&
+              isMount(target(name)!.Strategy) &&
+              status(name)?.Ready
+            "
+            >{{ t("已验证挂载", "Verified mount", "已驗證掛載") }}</small
+          >
+          <ProgressBar
+            :value="
+              status(name)?.Total != null && status(name)?.Free != null
+                ? Math.max(0, status(name)!.Total - status(name)!.Free)
+                : undefined
+            "
+            :max="status(name)?.Total"
+            :label="t('已用容量', 'Used capacity', '已用容量')"
+          />
+          <p class="problem" v-if="mismatched(name, status(name))">
+            {{
+              t(
+                "设备或文件系统与配置不符",
+                "Device or filesystem differs from the configuration",
+                "裝置或檔案系統與設定不符",
+              )
+            }}
+          </p>
+        </article>
       </div>
-      <div class="row" v-else-if="request.State === 'declined'">
+    </section>
+    <section
+      class="panel storage-section storage-requests"
+      id="storage-requests"
+      tabindex="-1"
+    >
+      <div class="row">
+        <ListChecks aria-hidden="true" />
+        <h2>{{ t("归档请求", "Archive requests", "歸檔請求") }}</h2>
+        <span class="badge"
+          >{{ requests.filter((r) => r.State === "pending").length }}
+          {{ t("待审批", "pending", "待審批") }}</span
+        >
+        <span class="spacer" />
         <button
           class="tonal"
-          @click="run(() => decide('retry', request.ID), $event)"
+          @click="
+            run(async () => {
+              if (await requestAllArchives()) await refresh();
+            }, $event)
+          "
         >
-          {{ t("重试", "Retry", "重試") }}
+          <Archive aria-hidden="true" />{{
+            t("全部归档", "Archive all", "全部歸檔")
+          }}
         </button>
       </div>
-    </article>
-  </div>
-  <div class="storage-section" id="storage-files" tabindex="-1">
-    <div class="row">
-      <Archive aria-hidden="true" />
-      <h2>{{ t("文件", "Files", "檔案") }}</h2>
-    </div>
-    <article v-if="progress">
+      <EmptyState
+        v-if="!requests.length"
+        :title="t('暂无归档请求', 'No archive requests', '暫無歸檔請求')"
+      />
+      <div class="storage-request-list">
+        <article
+          v-for="request in requests"
+          :key="request.ID"
+          data-testid="request"
+        >
+          <div class="row">
+            <strong>{{ request.ID }}</strong>
+            <span class="badge">{{ request.Target }}</span>
+            <StatusBadge :state="request.State">{{
+              requestLabel(request.State)
+            }}</StatusBadge>
+          </div>
+          <p>{{ request.Path }}</p>
+          <p>
+            {{ t("文件", "Files", "檔案") }} {{ request.Count }} ·
+            {{ bytes(request.Bytes) }} ·
+            {{ t("请求时可用", "Free at request", "請求時可用") }}
+            {{ bytes(request.Free) }}
+          </p>
+          <div class="row" v-if="request.State === 'pending'">
+            <button @click="run(() => decide('confirm', request.ID), $event)">
+              {{ t("批准", "Confirm", "批准") }}</button><button
+              class="danger"
+              @click="run(() => decide('decline', request.ID), $event)"
+            >
+              {{ t("拒绝", "Decline", "拒絕") }}
+            </button>
+          </div>
+          <div class="row" v-else-if="request.State === 'declined'">
+            <button
+              class="tonal"
+              @click="run(() => decide('retry', request.ID), $event)"
+            >
+              {{ t("重试", "Retry", "重試") }}
+            </button>
+          </div>
+        </article>
+      </div>
+    </section>
+    <section
+      class="panel storage-section storage-targets"
+      id="storage-targets"
+      tabindex="-1"
+    >
       <div class="row">
-        <StatusBadge state="ARCHIVING">{{
-          t("正在归档", "Archiving", "正在歸檔")
-        }}</StatusBadge><strong>{{ progress.Target }}</strong>
+        <HardDrive aria-hidden="true" />
+        <h2>{{ t("存储目标", "Storage targets", "儲存目標") }}</h2>
+        <span class="spacer"></span>
+        <button class="tonal" @click="add">
+          <Plus aria-hidden="true" />{{
+            t("添加目标", "Add target", "新增目標")
+          }}</button
+        ><button class="tonal" @click="run(refresh, $event)">
+          <RefreshCw aria-hidden="true" />{{ t("刷新", "Refresh", "重新整理") }}
+        </button>
       </div>
       <p>
-        {{ progress.Name }} · {{ bytes(progress.Copied) }} /
-        {{ bytes(progress.Size) }}
+        <small>{{
+          t(
+            "direct 可使用 /archive 或其下级目录；mount_auto 与 mount_confirm 必须使用 /archive 的子目录，并填写设备号 major:minor 和文件系统类型。",
+            "direct may use /archive or a subdirectory; mount_auto and mount_confirm require a subdirectory below /archive plus a major:minor device and filesystem type.",
+            "direct 可使用 /archive 或其下級目錄；mount_auto 與 mount_confirm 必須使用 /archive 的子目錄，並填寫裝置號 major:minor 和檔案系統類型。",
+          )
+        }}</small>
       </p>
-      <ProgressBar
-        :value="progress.Copied"
-        :max="progress.Size"
-        :label="progress.Name"
-      />
-    </article>
-    <EmptyState
-      v-if="!files.length"
-      :title="t('暂无文件', 'No files', '暫無檔案')"
-    />
-    <div class="storage-records">
-      <article
-        v-for="(file, i) in files"
-        :key="file.Target + file.Name + i"
-        data-testid="file"
-      >
-        <div class="row">
-          <strong>{{ file.Name }}</strong>
-          <span class="badge">{{ file.Target }}</span>
-          <StatusBadge :state="file.State" :task-error="file.Error" />
+      <p v-if="!draft.length">
+        {{
+          t(
+            "尚未配置存储目标",
+            "No storage targets configured",
+            "尚未設定儲存目標",
+          )
+        }}
+      </p>
+      <p class="problem" v-if="!draft.length">
+        {{
+          t(
+            "至少需要一个存储目标",
+            "At least one storage target is required",
+            "至少需要一個儲存目標",
+          )
+        }}
+      </p>
+      <div class="storage-target-grid">
+        <article v-for="(item, i) in draft" :key="i" data-testid="target">
+          <div class="row">
+            <strong>{{ item.Name || t("未命名", "Unnamed", "未命名") }}</strong>
+            <span class="badge">{{ strategyLabel(item.Strategy) }}</span>
+            <span class="spacer"></span>
+            <button class="danger" @click="draft.splice(i, 1)">
+              {{ t("移除", "Remove", "移除") }}
+            </button>
+          </div>
+          <div class="grid target-fields">
+            <label
+              >{{ t("名称", "Name", "名稱")
+              }}<input
+                v-model.trim="item.Name"
+                pattern="[A-Za-z0-9_-]{1,64}"
+                required
+            /></label>
+            <label
+              >{{ t("策略", "Strategy", "策略")
+              }}<select v-model="item.Strategy" @change="changed(item)">
+                <option v-for="s in strategies" :key="s.value" :value="s.value">
+                  {{ s.label }}
+                </option>
+              </select></label
+            >
+            <label
+              >{{ t("路径", "Path", "路徑")
+              }}<input
+                v-model.trim="item.Path"
+                :placeholder="ARCHIVE + '/' + (item.Name || 'media')"
+                required
+            /></label>
+            <label v-if="isMount(item.Strategy)"
+              >{{ t("设备号", "Device", "裝置號")
+              }}<input v-model.trim="item.Device" placeholder="8:1" required
+            /></label>
+            <label v-if="isMount(item.Strategy)"
+              >{{ t("文件系统", "Filesystem", "檔案系統")
+              }}<input v-model.trim="item.FSType" placeholder="ext4" required
+            /></label>
+            <CapacityField
+              :label="t('最低可用空间', 'Minimum free space', '最低可用空間')"
+              v-model="item.MinFree"
+              :exact="view?.MinFreeExact?.[item.Name]"
+            />
+          </div>
+          <p class="problem" v-for="issue in errors[i]" :key="issue">
+            {{ issue }}
+          </p>
+        </article>
+      </div>
+      <div class="row target-actions">
+        <button :disabled="!canSave" @click="run(save, $event)">
+          {{ t("保存目标", "Save targets", "儲存目標設定") }}</button><small
+          v-if="dirty"
+          >{{ t("有未保存的更改", "Unsaved changes", "有未儲存的變更") }}</small
+        >
+      </div>
+      <div class="storage-default" v-if="$slots['default-target']">
+        <div class="section-heading">
+          <h3>
+            {{ t("默认归档目标", "Default archive target", "預設歸檔目標") }}
+          </h3>
+          <p>
+            {{
+              t(
+                "未指定目标的下载任务使用此配置。",
+                "Used for download tasks without an explicit target.",
+                "未指定目標的下載任務使用此設定。",
+              )
+            }}
+          </p>
         </div>
-        <p>{{ bytes(file.Size) }} · {{ when(file.Updated) }}</p>
+        <slot name="default-target" />
+      </div>
+    </section>
+    <section
+      class="panel storage-section storage-files"
+      id="storage-files"
+      tabindex="-1"
+    >
+      <div class="row">
+        <Archive aria-hidden="true" />
+        <h2>{{ t("文件", "Files", "檔案") }}</h2>
+      </div>
+      <article v-if="progress">
+        <div class="row">
+          <StatusBadge state="ARCHIVING">{{
+            t("正在归档", "Archiving", "正在歸檔")
+          }}</StatusBadge><strong>{{ progress.Target }}</strong>
+        </div>
+        <p>
+          {{ progress.Name }} · {{ bytes(progress.Copied) }} /
+          {{ bytes(progress.Size) }}
+        </p>
+        <ProgressBar
+          :value="progress.Copied"
+          :max="progress.Size"
+          :label="progress.Name"
+        />
       </article>
-    </div>
+      <EmptyState
+        v-if="!files.length"
+        :title="t('暂无文件', 'No files', '暫無檔案')"
+      />
+      <div class="storage-records">
+        <article
+          v-for="(file, i) in files"
+          :key="file.Target + file.Name + i"
+          data-testid="file"
+        >
+          <div class="row">
+            <strong>{{ file.Name }}</strong>
+            <span class="badge">{{ file.Target }}</span>
+            <StatusBadge :state="file.State" :task-error="file.Error" />
+          </div>
+          <p>{{ bytes(file.Size) }} · {{ when(file.Updated) }}</p>
+        </article>
+      </div>
+    </section>
   </div>
 </template>

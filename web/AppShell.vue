@@ -55,9 +55,27 @@ function navigate(n: number) {
     @keydown.esc="drawer && toggleDrawer()"
   >
     <header class="app-bar">
-      <div class="brand">
-        <div class="brand-mark"><Vault aria-hidden="true" /></div>
-        <span>TeleVault</span>
+      <div class="bar-brand-row">
+        <div class="brand">
+          <div class="brand-mark"><Vault aria-hidden="true" /></div>
+          <span>TeleVault</span>
+        </div>
+        <button
+          v-if="authenticated"
+          ref="menuButton"
+          class="mobile-menu icon-button plain"
+          aria-label="Menu"
+          :title="
+            drawer
+              ? t('关闭导航', 'Close navigation', '關閉導覽')
+              : t('打开导航', 'Open navigation', '開啟導覽')
+          "
+          aria-controls="navigation"
+          :aria-expanded="drawer"
+          @click="toggleDrawer"
+        >
+          <component :is="drawer ? X : Menu" aria-hidden="true" />
+        </button>
       </div>
       <div class="bar-controls" :inert="drawer || undefined">
         <select v-model="lang" aria-label="Language">
@@ -149,18 +167,6 @@ function navigate(n: number) {
         </div>
       </nav>
       <main class="main-content" :inert="drawer || undefined"><slot /></main>
-      <button
-        ref="menuButton"
-        class="mobile-menu"
-        aria-label="Menu"
-        aria-controls="navigation"
-        :aria-expanded="drawer"
-        @click="toggleDrawer"
-      >
-        <component :is="drawer ? X : Menu" aria-hidden="true" />{{
-          drawer ? t("关闭", "Close", "關閉") : t("导航", "Menu", "導覽")
-        }}
-      </button>
     </template>
     <main v-else class="access-area"><slot /></main>
   </div>

@@ -110,6 +110,8 @@ func TestBrowserStorageServer(t *testing.T) {
 	m := &management{base: defaults(""), ctx: t.Context()}
 	must(t, m.initAuth())
 	must(t, m.load())
+	// Model an already-configured installation for daily management captures.
+	m.state.Current.Step = 10
 	m.eventsLog = newEventStore(m.base.Data)
 	m.eventsLog.emit("service_start", "")
 	for range 120 {

@@ -14,16 +14,23 @@ service, or additional UI framework is needed.
 - The shell uses responsive navigation, a collapsible rail and a mobile drawer.
   Page headers, semantic surfaces, spacing and typography share design tokens.
   Sidebar labels keep their single-line intrinsic geometry while width animates;
-  the main content moves with the rail.
+  the main content moves with the rail. The mobile navigation trigger sits in
+  the app bar, and the drawer starts below it without obscuring page actions.
+  Wide workspaces and centered settings pages use different content measures.
 - The dashboard separates current activity, lifetime file totals, storage,
   connections and recent events. Shared grid tracks and gutters align the
-  dashboard cards; paired cards stretch to equal height. It does not invent
-  network traffic or history.
+  dashboard cards; paired cards stretch to equal height. The compact featured
+  download-rate tile, distinct lifetime totals and aligned event rows give
+  these sections different visual weights. Mobile retains two-column metrics.
+  It does not invent network traffic or history.
 - Download rows retain filters, paging and expanded details during refresh.
-  Storage separates targets, mount identity, approvals, progress and records.
-- Proxy cards preserve alignment and report subscription state; Telegram sign-in
-  keeps its existing durable flow. Staging separates usage, capacity limits,
-  concurrency and configuration actions.
+  Storage prioritizes live mount status and approvals before target
+  configuration, with compact target grids and structured archive records.
+- Proxy cards preserve alignment and report subscription state; connection,
+  subscriptions and nodes occupy separate regions. Telegram sign-in keeps its
+  durable flow, with a centered stable prompt area and separate local-session
+  removal action. Staging separates usage, capacity limits, concurrency and
+  configuration actions.
 - FormField and CapacityField establish a stable label/control/helper/error
   structure. Decimal binary-unit conversion is exact using BigInt; the API
   exposes exact byte strings for large limits.
@@ -35,8 +42,9 @@ service, or additional UI framework is needed.
   Filters, bounded cursor pagination, live follow, pause, copy and JSONL export
   use the safe event catalog.
 - About shows the linked application version, source revision, platform and Go
-  runtime, with equal-height information cards, copyable build information,
-  project links and locally embedded WebUI license notices. It is not a setup step.
+  runtime, with equal-height information cards, a distinct brand surface,
+  copyable build information, project links and locally embedded WebUI
+  license notices. It is not a setup step.
 
 ## Persistent observability
 
@@ -57,17 +65,19 @@ catalog.
 
 ## Build size
 
-Measured using the same installed production build toolchain against main at
-`a66441b7f58ab300d0dde94f5cae140858aa8224`. Raw bytes, not filesystem allocation.
+Measured with the same production build toolchain. Raw bytes, not filesystem
+allocation. The pre-2.0 baseline was `a66441b7f58ab300d0dde94f5cae140858aa8224`;
+the previous main (`7a9c589888eed7e4623c55f19f54f772f6a027d3`) was rebuilt for
+the polish comparison.
 
-| Artifact | Before | After |
-| --- | ---: | ---: |
-| JavaScript | 137,751 | 172,549 |
-| CSS | 24,551 | 36,127 |
-| HTML | 394 | 440 |
-| Initial theme script | 0 | 239 |
-| Bundled license notices | 7,718 | 7,718 |
-| **Embedded total** | **170,414** | **217,073** |
+| Artifact | Before 2.0 | Previous main | Polished |
+| --- | ---: | ---: | ---: |
+| JavaScript | 137,751 | 172,549 | 177,375 |
+| CSS | 24,551 | 36,127 | 43,846 |
+| HTML | 394 | 440 | 440 |
+| Initial theme script | 0 | 239 | 239 |
+| Bundled license notices | 7,718 | 7,718 | 7,718 |
+| **Embedded total** | **170,414** | **217,073** | **229,618** |
 
 No additional runtime dependency, image or font assets are shipped.
 The screenshots are documentation, not embedded resources.
@@ -85,20 +95,22 @@ WebP conversions are lossless.
 | --- | --- |
 | First-time setup | [Create administrator](setup.webp), [Wizard](wizard.webp) |
 | Login | [Administrator sign in](login.webp) |
-| Overview | [Desktop light](overview-1920-light.webp), [Desktop dark](overview-1920-dark.webp) |
-| Mobile | [Light](overview-390-light.webp), [Dark](overview-390-dark.webp), [Drawer](mobile-drawer.webp) |
+| Overview | [Daily dashboard, populated light](daily-overview-light.webp), [Dark](daily-overview-dark.webp), [简体中文](overview-zh-CN.webp), [Empty-state light](overview-1920-light.webp), [Dark](overview-1920-dark.webp) |
+| Mobile | [Light](overview-390-light.webp), [Dark](overview-390-dark.webp), [Drawer](mobile-drawer.webp), [Daily drawer](daily-drawer.webp) |
 | Download tasks | [Desktop](tasks-desktop.webp), [Mobile](tasks-mobile.webp) |
-| Proxy nodes | [Node list](proxy-nodes.webp) |
-| Telegram | [Phone prompt](telegram-phone.webp), [QR prompt](telegram-qr.webp) |
-| Storage and archive | [Whole page](storage-archive.webp), [Mount status](storage-mounts.webp), [Approvals](storage-requests.webp) |
-| Staging | [Form](staging.webp), [Idle](staging-idle.webp), [Loading](staging-loading.webp), [Saved](staging-saved.webp) |
+| Proxy | [Connection](daily-proxy-connection.webp), [Node list](proxy-nodes.webp) |
+| Telegram | [Account](daily-telegram.webp), [Phone prompt](telegram-phone.webp), [QR prompt](telegram-qr.webp), [Bot](daily-bot.webp), [Sign-out confirmation](daily-confirmation.webp) |
+| Storage and archive | [Whole page](storage-archive.webp), [Mount status](storage-mounts.webp), [Approvals](storage-requests.webp), [Mobile](daily-storage-mobile.webp) |
+| Staging | [Daily form](daily-staging.webp), [Form after save](staging.webp), [Idle](staging-idle.webp), [Loading](staging-loading.webp), [Saved](staging-saved.webp) |
+| Additional management pages | [Authorized users](daily-users.webp), [Environment checks](daily-checks.webp), [Services](daily-services.webp) |
 | System logs | [Desktop](system-logs.webp), [Mobile](system-logs-mobile.webp) |
-| About | [Desktop](about-desktop.webp), [Mobile](about-mobile.webp) |
+| About | [Desktop](about-desktop.webp), [Mobile](about-mobile.webp), [简体中文](about-zh-CN.webp) |
+| Before this polish (previous main) | [Overview](https://github.com/100pangci/TeleVault/blob/7a9c589888eed7e4623c55f19f54f772f6a027d3/docs/webui/overview-1920-dark.webp), [About](https://github.com/100pangci/TeleVault/blob/7a9c589888eed7e4623c55f19f54f772f6a027d3/docs/webui/about-desktop.webp), [Storage](https://github.com/100pangci/TeleVault/blob/7a9c589888eed7e4623c55f19f54f772f6a027d3/docs/webui/storage-archive.webp) |
 | Before 2.0 (rebuilt baseline) | [Overview](before-overview.webp), [Tasks](before-tasks-desktop.webp), [Storage](before-storage-archive.webp) |
 
-![Dashboard — light](overview-1920-light.webp)
+![Daily dashboard — light](daily-overview-light.webp)
 
-![Dashboard — dark](overview-1920-dark.webp)
+![Daily dashboard — dark](daily-overview-dark.webp)
 
 ![System events](system-logs.webp)
 
@@ -122,7 +134,10 @@ management pages at 5 viewport sizes × 3 languages × 2 explicit themes
 (390 page combinations), system theme changes, keyboard focus, contrast and
 strict CSP/off-origin checks. Geometry assertions compare real browser bounding
 boxes during staged saves, unit changes and toast display, shared dashboard
-tracks and About card height. Sidebar tests sample every render frame during
+tracks and About card height. The daily-management fixture additionally checks
+mounts and approvals precede configuration, mobile metric alignment, drawer
+placement and confirmation dialog focus, and captures all management regions.
+Sidebar tests sample every render frame during
 collapse and expansion in all three languages. QR tests compare all modules
 against upstream bitmaps, verify image decoding, rotation and page reload.
 Additional tests cover exact capacity conversions, historical usage, durable event storage,

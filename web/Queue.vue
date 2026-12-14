@@ -119,7 +119,10 @@ async function act(op: string, id = "") {
 }
 </script>
 <template>
-  <form class="row" @submit.prevent="run(() => act('submit'), $event)">
+  <form
+    class="row task-submit"
+    @submit.prevent="run(() => act('submit'), $event)"
+  >
     <input
       required
       v-model.trim="link"

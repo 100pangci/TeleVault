@@ -9,9 +9,13 @@ defineProps<{
 </script>
 <template>
   <article class="metric-card" :class="{ featured }">
-    <div class="metric-icon"><component :is="icon" aria-hidden="true" /></div>
+    <div class="metric-label">
+      <span class="metric-icon"
+        ><component :is="icon" aria-hidden="true"
+      /></span>
+      <span>{{ label }}</span>
+    </div>
     <div class="metric-value">{{ value }}</div>
-    <div class="metric-label">{{ label }}</div>
     <slot />
   </article>
 </template>

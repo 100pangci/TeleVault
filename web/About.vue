@@ -67,14 +67,14 @@ async function copyBuild() {
           </p>
         </div>
       </div>
-      <div class="row">
+      <div class="row about-version">
         <StatusBadge tone="running">{{ build?.Version || "—" }}</StatusBadge>
         <StatusBadge tone="neutral">MPL-2.0</StatusBadge>
         <small v-if="build?.Modified">{{
           t("包含本地改动", "Local modifications", "包含本機變更")
         }}</small>
       </div>
-      <div class="about-links">
+      <div class="about-links about-project-links">
         <a :href="source" target="_blank" rel="noopener noreferrer"
           ><Github aria-hidden="true" />GitHub<ExternalLink aria-hidden="true"
         /></a>
@@ -93,7 +93,7 @@ async function copyBuild() {
         >
       </div>
     </section>
-    <section class="panel">
+    <section class="panel about-build">
       <div class="row">
         <h2>{{ t("构建信息", "Build information", "建置資訊") }}</h2>
         <span class="spacer"></span>
@@ -114,8 +114,9 @@ async function copyBuild() {
               :href="source + '/commit/' + revision"
               target="_blank"
               rel="noopener noreferrer"
-              >{{ revision }}</a
-            ><span v-else>{{ build?.Revision || "—" }}</span>
+              >{{ revision }}</a><span v-else>{{
+              build?.Revision || "—"
+            }}</span>
           </dd>
         </div>
         <div>
@@ -129,18 +130,25 @@ async function copyBuild() {
       </dl>
     </section>
     <section class="panel about-licenses">
-      <h2>
-        {{ t("开源与许可证", "Open source and licenses", "開放原始碼與授權") }}
-      </h2>
-      <p>
-        {{
-          t(
-            "TeleVault 采用 Mozilla Public License 2.0。第三方组件许可证随应用与容器分发。",
-            "TeleVault is licensed under the Mozilla Public License 2.0. Third-party notices ship with the application and container.",
-            "TeleVault 採用 Mozilla Public License 2.0。第三方元件授權隨應用程式與容器發送。",
-          )
-        }}
-      </p>
+      <div class="about-license-description">
+        <h2>
+          {{
+            t("开源与许可证", "Open source and licenses", "開放原始碼與授權")
+          }}
+        </h2>
+        <p>
+          {{
+            t(
+              "TeleVault 采用 Mozilla Public License 2.0。第三方组件许可证随应用与容器分发。",
+              "TeleVault is licensed under the Mozilla Public License 2.0. Third-party notices ship with the application and container.",
+              "TeleVault 採用 Mozilla Public License 2.0。第三方元件授權隨應用程式與容器發送。",
+            )
+          }}
+        </p>
+        <small
+          >Go · SQLite · Vue 3 · TypeScript · Vite · Beer CSS · Lucide</small
+        >
+      </div>
       <div class="about-links">
         <a
           :href="source + '/blob/main/LICENSE'"
@@ -166,7 +174,6 @@ async function copyBuild() {
           }}<ExternalLink aria-hidden="true"
         /></a>
       </div>
-      <small>Go · SQLite · Vue 3 · TypeScript · Vite · Beer CSS · Lucide</small>
     </section>
   </div>
 </template>

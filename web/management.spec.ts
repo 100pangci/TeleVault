@@ -169,12 +169,20 @@ test("shared queue and mobile layout", async ({ page }) => {
   );
   await expect(entry).toHaveAttribute("open", "");
   expect(await page.evaluate(() => window.scrollY)).toBe(scrollY);
+  // Capture from the page origin only after asserting preserved scroll position.
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+  await page.waitForFunction(() => window.scrollY === 0);
+  if (await page.locator(".toast-container button").isVisible())
+    await page.locator(".toast-container button").click();
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
   await page.screenshot({
     animations: "disabled",
     path: test.info().outputPath("tasks-mobile.png"),
     fullPage: true,
   });
   await page.setViewportSize({ width: 1280, height: 800 });
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+  await page.waitForFunction(() => window.scrollY === 0);
   await page.screenshot({
     animations: "disabled",
     path: test.info().outputPath("tasks-desktop.png"),
@@ -293,6 +301,11 @@ test("authenticated proxy list strips server and subscription details", async ({
       /^Long node /,
     );
     await expect(page.getByText(/^Long node /)).toBeVisible();
+    await page.getByLabel("Search nodes").blur();
+    if (await page.locator(".toast-container button").isVisible())
+      await page.locator(".toast-container button").click();
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.waitForFunction(() => window.scrollY === 0);
     await page.screenshot({
       animations: "disabled",
       path: test.info().outputPath("proxy-nodes.png"),

@@ -1,12 +1,16 @@
 <script setup lang="ts">
 import { computed, ref, onMounted, onUnmounted } from "vue";
 import {
-  Settings2,
   Download,
   Activity,
   Archive,
   ListChecks,
   HardDrive,
+  Globe,
+  Smartphone,
+  Bot,
+  Terminal,
+  ArrowUpRight,
 } from "lucide-vue-next";
 import {
   t,
@@ -33,6 +37,7 @@ const props = defineProps<{
   live: Snapshot;
   settings: Settings;
   serviceText: string;
+  serviceEnabled: boolean;
   steps: string[];
 }>();
 const totals = ref<Totals>();
@@ -110,13 +115,19 @@ const metrics = computed(
 <template>
   <section class="dashboard">
     <div class="dashboard-hero">
-      <div>
-        <h2>{{ t("服务概况", "Service overview", "服務概況") }}</h2>
-        <p>{{ serviceText }} · {{ live.Bot || "Telegram Bot" }}</p>
+      <h2>{{ t("实时活动", "Live activity", "即時活動") }}</h2>
+      <div class="dashboard-service">
+        <StatusBadge
+          :tone="
+            !serviceEnabled ? 'neutral' : live.Online ? 'success' : 'warning'
+          "
+          >{{ serviceText }}</StatusBadge
+        >
+        <small>{{ live.Bot || "Telegram Bot" }}</small>
+        <button class="plain" @click="navigate(10)">
+          {{ steps[10] }}<ArrowUpRight aria-hidden="true" />
+        </button>
       </div>
-      <button class="tonal" @click="navigate(10)">
-        <Settings2 aria-hidden="true" />{{ steps[10] }}
-      </button>
     </div>
     <div class="metric-grid">
       <MetricCard
@@ -143,38 +154,48 @@ const metrics = computed(
       </div>
       <div class="usage-grid">
         <article class="usage-metric">
-          <Download aria-hidden="true" />
+          <span class="usage-icon"><Download aria-hidden="true" /></span>
           <div>
             <small>{{ t("累计下载", "Downloaded", "累計下載") }}</small>
             <div class="metric-value">
               {{ formatTotal(totals?.DownloadBytes) }}
             </div>
-            <strong
-              >{{ totals?.DownloadFiles ?? "—" }}
-              {{ t("个文件", "files", "個檔案") }}</strong
-            >
+          </div>
+          <div class="usage-count">
+            <strong>{{ totals?.DownloadFiles ?? "—" }}</strong><small>{{
+              t("个文件", "files", "個檔案")
+            }}</small>
           </div>
         </article>
         <article class="usage-metric">
-          <Archive aria-hidden="true" />
+          <span class="usage-icon"><Archive aria-hidden="true" /></span>
           <div>
             <small>{{ t("累计归档", "Archived", "累計歸檔") }}</small>
             <div class="metric-value">
               {{ formatTotal(totals?.ArchiveBytes) }}
             </div>
-            <strong
-              >{{ totals?.ArchiveFiles ?? "—" }}
-              {{ t("个文件", "files", "個檔案") }}</strong
-            >
+          </div>
+          <div class="usage-count">
+            <strong>{{ totals?.ArchiveFiles ?? "—" }}</strong><small>{{
+              t("个文件", "files", "個檔案")
+            }}</small>
           </div>
         </article>
       </div>
     </section>
     <div class="dashboard-columns">
-      <section class="panel">
+      <section class="panel dashboard-storage">
         <div class="row">
           <h2>{{ steps[7] }}</h2>
-          <span class="spacer"></span><HardDrive aria-hidden="true" />
+          <span class="spacer"></span
+          ><button
+            class="plain icon-button"
+            :aria-label="steps[7]"
+            :title="steps[7]"
+            @click="navigate(7)"
+          >
+            <HardDrive aria-hidden="true" />
+          </button>
         </div>
         <strong class="metric-value"
           >{{ bytes(live.Bytes) }} / {{ bytes(settings.MaxBytes) }}</strong
@@ -184,7 +205,7 @@ const metrics = computed(
           :max="settings.MaxBytes"
           :label="steps[7]"
         />
-        <p>
+        <p class="storage-summary">
           {{ live.Files ?? "—" }} {{ t("个文件", "files", "個檔案") }} ·
           {{ bytes(live.Free) }} {{ t("可用", "free", "可用") }}
         </p>
@@ -235,10 +256,11 @@ const metrics = computed(
           :title="t('暂无存储状态', 'No storage status', '暫無儲存狀態')"
         />
       </section>
-      <section class="panel">
+      <section class="panel dashboard-connections">
         <h2>{{ t("连接状态", "Connections", "連線狀態") }}</h2>
         <div class="data-list">
           <div class="data-row">
+            <Globe aria-hidden="true" />
             <div>
               <strong>v2rayN {{ live.Proxy?.Version || "" }}</strong
               ><small>{{ live.Proxy?.Node || "—" }}</small>
@@ -261,6 +283,7 @@ const metrics = computed(
             >
           </div>
           <div class="data-row">
+            <Smartphone aria-hidden="true" />
             <div>
               <strong>Telegram</strong
               ><small>{{
@@ -272,6 +295,7 @@ const metrics = computed(
             }}</StatusBadge>
           </div>
           <div class="data-row">
+            <Bot aria-hidden="true" />
             <div>
               <strong>Telegram Bot</strong><small>{{ live.Bot || "—" }}</small>
             </div>
@@ -284,11 +308,12 @@ const metrics = computed(
             }}</StatusBadge>
           </div>
           <div class="data-row">
-            <strong>tdl</strong><span>{{ live.TDL || "—" }}</span>
+            <Terminal aria-hidden="true" /><strong>tdl</strong
+            ><span>{{ live.TDL || "—" }}</span>
           </div>
         </div>
       </section>
-      <section class="panel">
+      <section class="panel dashboard-downloads">
         <div class="row">
           <h2>{{ t("活动下载", "Active downloads", "活動下載") }}</h2>
           <span class="spacer"></span
@@ -314,7 +339,7 @@ const metrics = computed(
           /><small>{{ bytes(j.bytes) }} / {{ bytes(j.total) }}</small>
         </article>
       </section>
-      <section class="panel">
+      <section class="panel dashboard-errors">
         <h2>{{ t("最近错误", "Recent errors", "最近錯誤") }}</h2>
         <EmptyState
           v-if="!live.Error && !errors.length"
@@ -337,12 +362,15 @@ const metrics = computed(
           v-if="!recentEvents.length"
           :title="t('暂无事件', 'No events available', '暫無事件')"
         />
-        <div v-for="e in recentEvents" :key="e.ID" class="data-row">
-          <div>
-            <strong>{{ logMessage(e) }}</strong><small>{{
-              new Date(e.Timestamp).toLocaleString()
-            }}</small>
-          </div>
+        <div
+          v-for="e in recentEvents"
+          :key="e.ID"
+          class="data-row dashboard-event"
+        >
+          <strong>{{ logMessage(e) }}</strong>
+          <time :datetime="e.Timestamp">{{
+            new Date(e.Timestamp).toLocaleString()
+          }}</time>
           <StatusBadge
             :tone="
               e.Level === 'ERROR'

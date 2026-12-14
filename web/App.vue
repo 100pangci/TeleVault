@@ -53,6 +53,7 @@ import CapacityField from "./CapacityField.vue";
 import Feedback from "./Feedback.vue";
 import LogViewer from "./LogViewer.vue";
 import About from "./About.vue";
+import ConfigActions from "./ConfigActions.vue";
 const create = ref(false),
   loaded = ref(false),
   pass = ref(""),
@@ -312,6 +313,19 @@ async function save(
     saving.value = false;
   }
 }
+async function rollbackConfig() {
+  if (
+    await confirmAction(
+      t("回滚配置？", "Roll back configuration?", "回復設定？"),
+      t(
+        "将恢复上一版本的配置。",
+        "Restore the previous configuration revision.",
+        "將恢復上一版本的設定。",
+      ),
+    )
+  )
+    await save(page.value, true);
+}
 async function proxy(op: string, value = "") {
   const res = await api("proxy/" + op, { Value: value });
   if (op === "switch") live.value = await api<Snapshot>("snapshot");
@@ -474,7 +488,11 @@ const label = (s: string) =>
         {{ create ? steps[1] : t("登录", "Sign in", "登入") }}
       </button>
     </form>
-    <div v-else-if="settings" class="stack">
+    <div
+      v-else-if="settings"
+      class="stack"
+      :class="{ 'workspace-narrow': [2, 4, 5, 6, 7, 9, 10, 13].includes(page) }"
+    >
       <PageHeader
         :title="steps[page]"
         :description="descriptions[page]"
@@ -485,7 +503,7 @@ const label = (s: string) =>
         "
       >
         <StatusBadge
-          v-if="page === 0 || page === 10"
+          v-if="page === 10"
           :tone="
             !view.Enabled ? 'neutral' : live.Online ? 'success' : 'warning'
           "
@@ -532,6 +550,7 @@ const label = (s: string) =>
               :live="live"
               :settings="settings"
               :service-text="serviceText"
+              :service-enabled="!!view.Enabled"
               :steps="steps"
               @navigate="navigate"
             />
@@ -542,8 +561,13 @@ const label = (s: string) =>
             </section>
             <section
               v-else
-              class="panel"
-              :class="{ 'form-panel': page !== 8 && page !== 3 }"
+              :class="
+                page === 8
+                  ? 'storage-workspace'
+                  : page === 3
+                    ? 'proxy-workspace'
+                    : 'panel form-panel'
+              "
             >
               <template v-if="page === 2">
                 <div class="form-header">
@@ -560,173 +584,193 @@ const label = (s: string) =>
                     }}
                   </p>
                 </div>
-                <label>WebAPI<input v-model.trim="settings.WebAPI" /></label>
-                <label>SOCKS5<input v-model.trim="settings.Socks" /></label>
-                <label
-                  >Management Key<input
-                    type="password"
-                    autocomplete="off"
-                    v-model="settings.Key"
-                    :placeholder="view.HasKey ? configured : ''"
-                /></label>
-              </template>
-              <template v-if="page === 3">
-                <article class="row">
-                  <Globe aria-hidden="true" />
-                  <div>
-                    <h3>
-                      {{
-                        live.Proxy?.Node ||
-                        t(
-                          "未获取当前节点",
-                          "Current node unavailable",
-                          "未取得目前節點",
-                        )
-                      }}
-                    </h3>
-                    <small>v2rayN {{ live.Proxy?.Version || "—" }}</small>
-                  </div>
-                  <span class="spacer"></span
-                  ><StatusBadge
-                    :tone="
-                      live.Proxy?.Healthy
-                        ? 'success'
-                        : live.Proxy
-                          ? 'error'
-                          : 'neutral'
-                    "
-                    >{{
-                      live.Proxy?.Healthy
-                        ? t("健康", "Healthy", "健康")
-                        : live.Proxy
-                          ? text("offline")
-                          : "—"
-                    }}</StatusBadge
-                  >
-                </article>
-                <div class="row">
-                  <button @click="run(() => proxy('test'), $event)">
-                    <Activity aria-hidden="true" />{{
-                      t("测试连接", "Test connection", "測試連線")
-                    }}</button
-                  ><button
-                    class="tonal"
-                    @click="run(() => proxy('nodes'), $event)"
-                  >
-                    <RefreshCw aria-hidden="true" />{{
-                      t("加载节点", "Load nodes", "載入節點")
-                    }}
-                  </button>
-                </div>
-                <form
-                  @submit.prevent="
-                    run(() => proxy('subscribe', subscription), $event)
-                  "
-                >
-                  <label
-                    >{{ t("订阅地址", "Subscription URL", "訂閱網址")
-                    }}<input
+                <div class="grid connection-fields">
+                  <label>WebAPI<input v-model.trim="settings.WebAPI" /></label>
+                  <label>SOCKS5<input v-model.trim="settings.Socks" /></label>
+                  <label class="wide-field"
+                    >Management Key<input
                       type="password"
                       autocomplete="off"
-                      required
-                      v-model="subscription"
-                      placeholder="https://…"
+                      v-model="settings.Key"
+                      :placeholder="view.HasKey ? configured : ''"
                   /></label>
-                  <div class="row">
-                    <button class="tonal">
-                      {{
-                        t(
-                          "导入或更新订阅",
-                          "Import or update subscription",
-                          "匯入或更新訂閱",
-                        )
-                      }}
-                    </button>
-                    <button
-                      type="button"
-                      class="tonal"
-                      @click="run(() => proxy('refresh'), $event)"
-                    >
-                      <RefreshCw aria-hidden="true" />{{
-                        t(
-                          "立即更新订阅",
-                          "Refresh subscriptions",
-                          "立即更新訂閱",
-                        )
-                      }}
-                    </button>
-                  </div>
-                  <small>{{
-                    t(
-                      "已启用的订阅每 24 小时自动更新。",
-                      "Enabled subscriptions refresh automatically every 24 hours.",
-                      "已啟用的訂閱每 24 小時自動更新。",
-                    )
-                  }}</small>
-                  <small v-if="live.Subscriptions"
-                    >{{
-                      t("已启用订阅", "Enabled subscriptions", "已啟用訂閱")
-                    }}: {{ live.Subscriptions.Enabled }} ·
-                    {{ t("最近更新", "Last update", "最近更新") }}:
-                    {{
-                      live.Subscriptions.LastUpdate
-                        ? new Date(
-                            live.Subscriptions.LastUpdate * 1000,
-                          ).toLocaleString()
-                        : "—"
-                    }}</small
-                  >
-                </form>
-                <h2>
-                  {{ steps[3] }} <small>({{ nodes.length }})</small>
-                </h2>
-                <EmptyState
-                  v-if="!nodes.length"
-                  :title="t('暂无节点', 'No nodes loaded', '暫無節點')"
-                  :description="
-                    t(
-                      '加载节点以选择连接。',
-                      'Load nodes to select a connection.',
-                      '載入節點以選擇連線。',
-                    )
-                  "
-                />
-                <label v-if="nodes.length">
-                  {{ t("搜索节点", "Search nodes", "搜尋節點") }}
-                  <input v-model="nodeSearch" type="search" />
-                </label>
-                <EmptyState
-                  v-if="nodes.length && !visibleNodes.length"
-                  :title="
-                    t('没有匹配节点', 'No matching nodes', '沒有符合的節點')
-                  "
-                />
-                <div class="node-grid">
-                  <button
-                    v-for="node in visibleNodes"
-                    :key="node.ID"
-                    class="node-tile"
-                    type="button"
-                    :aria-label="node.Name || node.ID"
-                    :title="node.Name || node.ID"
-                    :aria-pressed="node.ID === live.Proxy?.NodeID"
-                    @click="run(() => proxy('switch', node.ID), $event)"
-                  >
-                    <span class="node-tile-icon"
-                      ><Globe aria-hidden="true" />
-                      <span
-                        v-if="node.ID === live.Proxy?.NodeID"
-                        class="node-current"
-                      >
-                        {{ t("当前", "Current", "目前") }}
-                      </span>
-                    </span>
-                    <strong>{{ node.Name || node.ID }}</strong>
-                  </button>
                 </div>
               </template>
+              <template v-if="page === 3">
+                <div class="proxy-controls">
+                  <section class="panel proxy-connection">
+                    <h2>
+                      {{ t("当前连接", "Current connection", "目前連線") }}
+                    </h2>
+                    <article class="row connection-summary">
+                      <Globe aria-hidden="true" />
+                      <div>
+                        <h3>
+                          {{
+                            live.Proxy?.Node ||
+                            t(
+                              "未获取当前节点",
+                              "Current node unavailable",
+                              "未取得目前節點",
+                            )
+                          }}
+                        </h3>
+                        <small>v2rayN {{ live.Proxy?.Version || "—" }}</small>
+                      </div>
+                      <span class="spacer"></span
+                      ><StatusBadge
+                        :tone="
+                          live.Proxy?.Healthy
+                            ? 'success'
+                            : live.Proxy
+                              ? 'error'
+                              : 'neutral'
+                        "
+                        >{{
+                          live.Proxy?.Healthy
+                            ? t("健康", "Healthy", "健康")
+                            : live.Proxy
+                              ? text("offline")
+                              : "—"
+                        }}</StatusBadge
+                      >
+                    </article>
+                    <div class="row">
+                      <button @click="run(() => proxy('test'), $event)">
+                        <Activity aria-hidden="true" />{{
+                          t("测试连接", "Test connection", "測試連線")
+                        }}</button
+                      ><button
+                        class="tonal"
+                        @click="run(() => proxy('nodes'), $event)"
+                      >
+                        <RefreshCw aria-hidden="true" />{{
+                          t("加载节点", "Load nodes", "載入節點")
+                        }}
+                      </button>
+                    </div>
+                  </section>
+                  <section class="panel proxy-subscription">
+                    <h2>{{ t("订阅管理", "Subscriptions", "訂閱管理") }}</h2>
+                    <form
+                      @submit.prevent="
+                        run(() => proxy('subscribe', subscription), $event)
+                      "
+                    >
+                      <label
+                        >{{ t("订阅地址", "Subscription URL", "訂閱網址")
+                        }}<input
+                          type="password"
+                          autocomplete="off"
+                          required
+                          v-model="subscription"
+                          placeholder="https://…"
+                      /></label>
+                      <div class="row">
+                        <button class="tonal">
+                          {{
+                            t(
+                              "导入或更新订阅",
+                              "Import or update subscription",
+                              "匯入或更新訂閱",
+                            )
+                          }}
+                        </button>
+                        <button
+                          type="button"
+                          class="tonal"
+                          @click="run(() => proxy('refresh'), $event)"
+                        >
+                          <RefreshCw aria-hidden="true" />{{
+                            t(
+                              "立即更新订阅",
+                              "Refresh subscriptions",
+                              "立即更新訂閱",
+                            )
+                          }}
+                        </button>
+                      </div>
+                      <small>{{
+                        t(
+                          "已启用的订阅每 24 小时自动更新。",
+                          "Enabled subscriptions refresh automatically every 24 hours.",
+                          "已啟用的訂閱每 24 小時自動更新。",
+                        )
+                      }}</small>
+                      <small v-if="live.Subscriptions"
+                        >{{
+                          t(
+                            "已启用订阅",
+                            "Enabled subscriptions",
+                            "已啟用訂閱",
+                          )
+                        }}: {{ live.Subscriptions.Enabled }} ·
+                        {{ t("最近更新", "Last update", "最近更新") }}:
+                        {{
+                          live.Subscriptions.LastUpdate
+                            ? new Date(
+                                live.Subscriptions.LastUpdate * 1000,
+                              ).toLocaleString()
+                            : "—"
+                        }}</small
+                      >
+                    </form>
+                  </section>
+                </div>
+                <section class="panel proxy-directory">
+                  <div class="proxy-directory-header">
+                    <h2>
+                      {{ steps[3] }} <small>({{ nodes.length }})</small>
+                    </h2>
+                    <label v-if="nodes.length">
+                      {{ t("搜索节点", "Search nodes", "搜尋節點") }}
+                      <input v-model="nodeSearch" type="search" />
+                    </label>
+                  </div>
+                  <EmptyState
+                    v-if="!nodes.length"
+                    :title="t('暂无节点', 'No nodes loaded', '暫無節點')"
+                    :description="
+                      t(
+                        '加载节点以选择连接。',
+                        'Load nodes to select a connection.',
+                        '載入節點以選擇連線。',
+                      )
+                    "
+                  />
+                  <EmptyState
+                    v-if="nodes.length && !visibleNodes.length"
+                    :title="
+                      t('没有匹配节点', 'No matching nodes', '沒有符合的節點')
+                    "
+                  />
+                  <div class="node-grid">
+                    <button
+                      v-for="node in visibleNodes"
+                      :key="node.ID"
+                      class="node-tile"
+                      type="button"
+                      :aria-label="node.Name || node.ID"
+                      :title="node.Name || node.ID"
+                      :aria-pressed="node.ID === live.Proxy?.NodeID"
+                      @click="run(() => proxy('switch', node.ID), $event)"
+                    >
+                      <span class="node-tile-icon"
+                        ><Globe aria-hidden="true" />
+                        <span
+                          v-if="node.ID === live.Proxy?.NodeID"
+                          class="node-current"
+                        >
+                          {{ t("当前", "Current", "目前") }}
+                        </span>
+                      </span>
+                      <strong>{{ node.Name || node.ID }}</strong>
+                    </button>
+                  </div>
+                </section>
+              </template>
               <template v-if="page === 4">
-                <article class="row">
+                <article class="row connection-summary">
                   <Smartphone aria-hidden="true" />
                   <div>
                     <h3>Telegram</h3>
@@ -749,74 +793,113 @@ const label = (s: string) =>
                     )
                   }}
                 </div>
-                <div v-if="!login.Pending" class="row">
-                  <button @click="run(() => telegram('code'), $event)">
-                    <Smartphone aria-hidden="true" />{{
-                      t("手机号登录", "Phone sign-in", "手機號碼登入")
-                    }}</button
-                  ><button
-                    class="tonal"
-                    @click="run(() => telegram('qr'), $event)"
-                  >
-                    {{ t("扫码登录", "QR sign-in", "掃碼登入") }}</button
-                  ><button
-                    class="danger"
-                    @click="run(() => telegram('logout'), $event)"
-                  >
-                    {{ t("本地注销", "Sign out locally", "本機登出") }}
-                  </button>
-                </div>
-                <template v-else>
-                  <div v-if="login.QR" class="qr-panel">
-                    <img
-                      :src="'data:image/png;base64,' + login.QR"
-                      alt="Telegram QR"
-                    />
-                    <h3>
+                <div v-if="!login.Pending" class="login-choice">
+                  <div class="section-heading">
+                    <h2>
                       {{
-                        t(
-                          "使用 Telegram 扫描二维码",
-                          "Scan with Telegram",
-                          "使用 Telegram 掃描二維碼",
-                        )
+                        t("登录主账号", "Sign in to your account", "登入主帳號")
                       }}
-                    </h3>
+                    </h2>
                     <p>
                       {{
                         t(
-                          "等待登录确认…",
-                          "Waiting for sign-in confirmation…",
-                          "等待登入確認…",
+                          "选择手机号或使用另一台设备的 Telegram 扫码。",
+                          "Use your phone number or scan from Telegram on another device.",
+                          "使用手機號碼或在另一台裝置的 Telegram 掃碼。",
                         )
                       }}
                     </p>
                   </div>
-                  <form
-                    v-if="login.Prompt"
-                    @submit.prevent="run(() => telegram('input'), $event)"
-                  >
-                    <label
-                      >{{ promptName
-                      }}<input
-                        :type="login.Prompt === 'phone' ? 'tel' : 'password'"
-                        autocomplete="off"
-                        required
-                        v-model="answer"
-                    /></label>
-                    <div class="row">
-                      <button>{{ text("confirm") }}</button>
-                    </div>
-                  </form>
-                  <p v-if="!login.QR && !login.Prompt">
-                    {{
-                      t(
-                        "等待 Telegram 响应…",
-                        "Waiting for Telegram…",
-                        "等待 Telegram 回應…",
-                      )
-                    }}
-                  </p>
                   <div class="row">
+                    <button @click="run(() => telegram('code'), $event)">
+                      <Smartphone aria-hidden="true" />{{
+                        t("手机号登录", "Phone sign-in", "手機號碼登入")
+                      }}</button
+                    ><button
+                      class="tonal"
+                      @click="run(() => telegram('qr'), $event)"
+                    >
+                      {{ t("扫码登录", "QR sign-in", "掃碼登入") }}
+                    </button>
+                  </div>
+                  <div class="row login-signout">
+                    <div class="spacer">
+                      <strong>{{
+                        t("本地会话", "Local session", "本機工作階段")
+                      }}</strong>
+                      <p>
+                        {{
+                          t(
+                            "移除已保存的本地授权，以便重新登录。",
+                            "Remove saved authorization to sign in again.",
+                            "移除已儲存的授權資訊，以重新登入。",
+                          )
+                        }}
+                      </p>
+                    </div>
+                    <button
+                      class="danger"
+                      @click="run(() => telegram('logout'), $event)"
+                    >
+                      {{ t("本地注销", "Sign out locally", "本機登出") }}
+                    </button>
+                  </div>
+                </div>
+                <div v-else class="login-flow">
+                  <div class="login-flow-body">
+                    <div v-if="login.QR" class="qr-panel">
+                      <img
+                        :src="'data:image/png;base64,' + login.QR"
+                        alt="Telegram QR"
+                      />
+                      <h3>
+                        {{
+                          t(
+                            "使用 Telegram 扫描二维码",
+                            "Scan with Telegram",
+                            "使用 Telegram 掃描二維碼",
+                          )
+                        }}
+                      </h3>
+                      <p>
+                        {{
+                          t(
+                            "等待登录确认…",
+                            "Waiting for sign-in confirmation…",
+                            "等待登入確認…",
+                          )
+                        }}
+                      </p>
+                    </div>
+                    <form
+                      class="login-prompt"
+                      v-if="login.Prompt"
+                      @submit.prevent="run(() => telegram('input'), $event)"
+                    >
+                      <label
+                        >{{ promptName
+                        }}<input
+                          :type="login.Prompt === 'phone' ? 'tel' : 'password'"
+                          autocomplete="off"
+                          required
+                          v-model="answer"
+                      /></label>
+                      <div class="row">
+                        <button>{{ text("confirm") }}</button>
+                      </div>
+                    </form>
+                    <p class="login-wait" v-if="!login.QR && !login.Prompt">
+                      <LoaderCircle aria-hidden="true" />
+                      {{
+                        t(
+                          "等待 Telegram 响应…",
+                          "Waiting for Telegram…",
+                          "等待 Telegram 回應…",
+                        )
+                      }}
+                    </p>
+                  </div>
+                  <div class="row login-flow-actions">
                     <button
                       class="outlined"
                       @click="run(() => telegram('cancel'), $event)"
@@ -824,14 +907,16 @@ const label = (s: string) =>
                       {{ text("cancel") }}
                     </button>
                   </div>
-                </template>
-                <p v-if="login.Failed" role="alert">{{ text("telegram") }}</p>
+                </div>
+                <p v-if="login.Failed" role="alert" class="notice">
+                  {{ text("telegram") }}
+                </p>
               </template>
               <template v-if="page === 5">
                 <div class="section-heading">
                   <h2>{{ t("Bot 连接", "Bot connection", "Bot 連線") }}</h2>
                 </div>
-                <article class="row">
+                <article class="row connection-summary">
                   <Bot aria-hidden="true" /><strong>{{
                     live.Bot || "Telegram Bot"
                   }}</strong
@@ -894,11 +979,11 @@ const label = (s: string) =>
                 /></label>
               </template>
               <template v-if="page === 7">
-                <article>
+                <article class="staging-usage">
                   <h3>
                     {{ t("暂存使用情况", "Staging usage", "暫存使用情況") }}
                   </h3>
-                  <strong
+                  <strong class="metric-value"
                     >{{ bytes(live.Bytes) }} /
                     {{ bytes(settings.MaxBytes) }}</strong
                   ><ProgressBar
@@ -913,7 +998,7 @@ const label = (s: string) =>
                   </p>
                 </article>
                 <label
-                  >{{ steps[7]
+                  >{{ t("暂存路径", "Staging path", "暫存路徑")
                   }}<select v-model="settings.Stage">
                     <option v-for="path in view.Stages" :key="path">
                       {{ path }}
@@ -959,17 +1044,25 @@ const label = (s: string) =>
                 </div>
               </template>
               <template v-if="page === 8">
-                <label
-                  >{{ t("默认目标 ID", "Default target ID", "預設目標 ID")
-                  }}<input
-                    v-model.trim="settings.Backend"
-                    pattern="[A-Za-z0-9_-]{1,64}"
-                    placeholder="media"
-                /></label>
-                <Storage
-                  :live="live.Storage"
-                  :progress="live.ArchiveProgress"
-                />
+                <Storage :live="live.Storage" :progress="live.ArchiveProgress">
+                  <template #default-target>
+                    <label class="default-target-field">
+                      {{ t("默认目标 ID", "Default target ID", "預設目標 ID") }}
+                      <input
+                        v-model.trim="settings.Backend"
+                        pattern="[A-Za-z0-9_-]{1,64}"
+                        placeholder="media"
+                      />
+                    </label>
+                    <ConfigActions
+                      v-if="!login.Pending"
+                      :revision="settings.Revision"
+                      :save="() => save()"
+                      :advance="setup ? () => save(page + 1) : undefined"
+                      :rollback="view.CanRollback ? rollbackConfig : undefined"
+                    />
+                  </template>
+                </Storage>
               </template>
               <template v-if="page === 9">
                 <div class="row">
@@ -1003,7 +1096,7 @@ const label = (s: string) =>
                 </div>
               </template>
               <template v-if="page === 10">
-                <article class="row">
+                <article class="row connection-summary">
                   <Server aria-hidden="true" />
                   <div>
                     <h3>
@@ -1039,48 +1132,17 @@ const label = (s: string) =>
                   </button>
                 </div>
               </template>
-              <div v-if="!login.Pending" class="row form-actions">
-                <button
-                  v-if="setup && page < 10"
-                  @click="run(() => save(page + 1), $event)"
-                >
-                  {{ t("保存并继续", "Save & continue", "儲存並繼續") }}
-                </button>
-                <button
-                  v-if="[2, 5, 6, 7, 8].includes(page)"
-                  :class="setup ? 'tonal' : ''"
-                  @click="run(() => save(), $event)"
-                >
-                  {{ t("保存", "Save", "儲存") }}
-                </button>
-                <span class="spacer"></span
-                ><small>v{{ settings.Revision }}</small>
-                <button
-                  v-if="view.CanRollback"
-                  class="danger"
-                  @click="
-                    run(async () => {
-                      if (
-                        await confirmAction(
-                          t(
-                            '回滚配置？',
-                            'Roll back configuration?',
-                            '回復設定？',
-                          ),
-                          t(
-                            '将恢复上一版本的配置。',
-                            'Restore the previous configuration revision.',
-                            '將恢復上一版本的設定。',
-                          ),
-                        )
-                      )
-                        await save(page, true);
-                    }, $event)
-                  "
-                >
-                  {{ t("回滚配置", "Roll back", "回復設定") }}
-                </button>
-              </div>
+              <ConfigActions
+                v-if="
+                  !login.Pending &&
+                  page !== 8 &&
+                  (setup || [2, 5, 6, 7].includes(page) || view.CanRollback)
+                "
+                :revision="settings.Revision"
+                :save="[2, 5, 6, 7].includes(page) ? () => save() : undefined"
+                :advance="setup && page < 10 ? () => save(page + 1) : undefined"
+                :rollback="view.CanRollback ? rollbackConfig : undefined"
+              />
             </section>
           </div>
         </Transition>
