@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
-# Verify rootless Podman bind propagation and a mount_auto target.
+# Verify rootless Podman bind propagation and both mount strategies.
 #
 # Usage: tests/smoke/podman.sh [IMAGE]
 #
 # The script starts the image as a rootless Podman container with keep-id and
 # rslave on /archive, mounts a real tmpfs below the host archive directory
-# AFTER the container starts, then saves that directory as a mount_auto target
-# and waits until the web API reports Ready. It therefore fails if the mount
-# did not propagate into the container.
+# AFTER the container starts, makes the parent search-only, then saves the
+# directory using each mount strategy and waits for Ready.
 #
 # Environment:
 #   CONTAINER_ENGINE  podman (default)
@@ -39,6 +38,7 @@ cleanup() {
         "$engine" network rm televault-internal >/dev/null 2>&1 || true
     fi
     if ((mounted)); then
+        chmod 700 "$base/archive" || true
         $sudo_cmd umount "$base/archive/disk" >/dev/null 2>&1 || true
     fi
     rm -rf -- "$base"
@@ -102,24 +102,34 @@ curl --noproxy "*" -fsS -c "$base/cookies" -H 'Content-Type: application/json' -
     -d "$(jq -n --rawfile token "$base/data/setup-token" '{Create:true, Password:"Smoke-Test-Password-2026", SetupToken:$token}')" \
     "$origin/api/login" >"$base/login.json"
 csrf=$(jq -er '.CSRF | select(length > 0)' "$base/login.json") || fail "login did not return a CSRF token"
-curl --noproxy "*" -fsS -b "$base/cookies" -H 'Content-Type: application/json' -H "Origin: $origin" -H "X-CSRF: $csrf" \
-    -d "{\"Targets\":[{\"Name\":\"disk\",\"Path\":\"/archive/disk\",\"Strategy\":\"mount_auto\",\"Device\":\"$device\",\"FSType\":\"$fstype\",\"MinFree\":0}]}" \
-    "$origin/api/storage_save" >"$base/save.json"
-
-ready=false
-for _ in {1..30}; do
-    curl --noproxy "*" -fsS -b "$base/cookies" -H 'Content-Type: application/json' -H "Origin: $origin" -H "X-CSRF: $csrf" \
-        -d '{}' "$origin/api/storage" >"$base/storage.json"
-    if jq -e '.Status.disk.Ready == true' "$base/storage.json" >/dev/null; then
-        ready=true
-        break
-    fi
-    sleep 1
-done
-if [[ $ready != true ]]; then
-    $engine logs "$name" >&2 || true
-    fail "mount_auto target did not propagate through rootless rslave"
+# Reproduce the permission shape of an SELinux mnt_t archive parent: the
+# container can reach the mounted child but cannot open the parent for reading.
+chmod 111 "$base/archive"
+if (cd "$base/archive" && ls -a . >/dev/null 2>&1); then
+    fail "archive parent is still readable"
 fi
+for strategy in mount_auto mount_confirm; do
+    curl --noproxy "*" -fsS -b "$base/cookies" -H 'Content-Type: application/json' -H "Origin: $origin" -H "X-CSRF: $csrf" \
+        -d "{\"Targets\":[{\"Name\":\"disk\",\"Path\":\"/archive/disk\",\"Strategy\":\"$strategy\",\"Device\":\"$device\",\"FSType\":\"$fstype\",\"MinFree\":0}]}" \
+        "$origin/api/storage_save" >"$base/save.json"
+
+    ready=false
+    for _ in {1..30}; do
+        curl --noproxy "*" -fsS -b "$base/cookies" -H 'Content-Type: application/json' -H "Origin: $origin" -H "X-CSRF: $csrf" \
+            -d '{}' "$origin/api/storage" >"$base/storage.json"
+        if jq -e --arg strategy "$strategy" \
+            '.Status.disk.Ready == true and any(.Targets[]; .Name == "disk" and .Strategy == $strategy)' \
+            "$base/storage.json" >/dev/null; then
+            ready=true
+            break
+        fi
+        sleep 1
+    done
+    if [[ $ready != true ]]; then
+        $engine logs "$name" >&2 || true
+        fail "$strategy target did not propagate through rootless rslave"
+    fi
+done
 test -s "$base/data/tasks.db" || fail "storage target was not persisted"
 
-printf 'podman smoke passed: rootless rslave mount_auto target is Ready\n'
+printf 'podman smoke passed: rootless rslave mount_auto and mount_confirm targets are Ready with a search-only parent\n'

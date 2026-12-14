@@ -22,14 +22,16 @@ func openAbsoluteDirectory(name string) (int, error) {
 	if name == "" || name[0] != '/' || name == "/" {
 		return -1, errors.New("expected a non-root absolute directory")
 	}
-	return openDirectoryAllowRoot(name)
+	return openDirectoryAllowRoot(name, unix.O_RDONLY)
 }
 
 // openDirectoryAllowRoot additionally accepts "/" for parent-directory
-// inspection.
-func openDirectoryAllowRoot(name string) (int, error) {
+// inspection. Use O_PATH for metadata-only inspection and O_RDONLY for
+// callers that need to read or operate on a directory.
+func openDirectoryAllowRoot(name string, accessMode int) (int, error) {
+	flags := accessMode | unix.O_DIRECTORY | unix.O_CLOEXEC
 	if name == "/" {
-		fd, err := unix.Open("/", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+		fd, err := unix.Open("/", flags, 0)
 		if err != nil {
 			return -1, fmt.Errorf("open filesystem root: %w", err)
 		}
@@ -38,14 +40,14 @@ func openDirectoryAllowRoot(name string) (int, error) {
 	if name == "" || name[0] != '/' {
 		return -1, errors.New("expected an absolute directory")
 	}
-	root, err := unix.Open("/", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	root, err := unix.Open("/", flags, 0)
 	if err != nil {
 		return -1, fmt.Errorf("open filesystem root: %w", err)
 	}
 	defer unix.Close(root)
 	relative := strings.TrimPrefix(name, "/")
 	fd, err := unix.Openat2(root, relative, &unix.OpenHow{
-		Flags:   unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC,
+		Flags:   uint64(flags),
 		Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS,
 	})
 	if err == nil {
@@ -54,19 +56,19 @@ func openDirectoryAllowRoot(name string) (int, error) {
 	if !errors.Is(err, unix.ENOSYS) && !errors.Is(err, unix.EINVAL) && !errors.Is(err, unix.EOPNOTSUPP) {
 		return -1, fmt.Errorf("open directory: %w", err)
 	}
-	return openAbsoluteDirectoryFallback(name)
+	return openAbsoluteDirectoryFallback(name, flags)
 }
 
 // openAbsoluteDirectoryFallback walks one component at a time with O_NOFOLLOW
 // for kernels without openat2 support.
-func openAbsoluteDirectoryFallback(name string) (int, error) {
-	fd, err := unix.Open("/", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+func openAbsoluteDirectoryFallback(name string, flags int) (int, error) {
+	fd, err := unix.Open("/", flags, 0)
 	if err != nil {
 		return -1, fmt.Errorf("open filesystem root: %w", err)
 	}
 	for _, part := range strings.Split(strings.TrimPrefix(name, "/"), "/") {
 		next, openErr := unix.Openat(fd, part,
-			unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+			flags|unix.O_NOFOLLOW, 0)
 		unix.Close(fd)
 		if openErr != nil {
 			return -1, fmt.Errorf("open directory component %q: %w", part, openErr)

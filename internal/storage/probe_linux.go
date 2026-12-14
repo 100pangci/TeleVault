@@ -128,7 +128,7 @@ func inspectTarget(t Target) (*inspection, error) {
 				default:
 					parentDevice, parentErr := directoryDevice(path.Dir(t.Path))
 					if parentErr != nil {
-						reason = "target parent directory cannot be inspected"
+						reason = fmt.Sprintf("target parent directory cannot be inspected: %v", parentErr)
 					} else if parentDevice == uint64(info.Dev) {
 						reason = "target is a bind mount of the same filesystem"
 					}
@@ -185,7 +185,9 @@ func inspectTarget(t Target) (*inspection, error) {
 }
 
 func directoryDevice(name string) (uint64, error) {
-	fd, err := openDirectoryAllowRoot(name)
+	// Only the parent device identity is needed. A search-only parent (for
+	// example, SELinux mnt_t) need not allow opening it for directory reads.
+	fd, err := openDirectoryAllowRoot(name, unix.O_PATH)
 	if err != nil {
 		return 0, err
 	}

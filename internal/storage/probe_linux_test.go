@@ -3,6 +3,7 @@
 package storage
 
 import (
+	"errors"
 	"math"
 	"os"
 	"path/filepath"
@@ -201,5 +202,94 @@ func TestIdentityIncludesBootID(t *testing.T) {
 	original := key(boot, 9, 100)
 	if original == key(boot+"-new", 9, 100) || original == key(boot, 10, 100) || original == key(boot, 9, 101) {
 		t.Fatal("mount identity survived a reboot, remount or recycled mount ID")
+	}
+}
+
+// The archive parent may be traversable but not readable (e.g. mnt_t under
+// SELinux). Only its device identity is required.
+func TestDirectoryDeviceSearchOnlyParent(t *testing.T) {
+	root := t.TempDir()
+	parent := filepath.Join(root, "parent")
+	if err := os.Mkdir(parent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	child := filepath.Join(parent, "child")
+	if err := os.Mkdir(child, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var info unix.Stat_t
+	if err := unix.Stat(parent, &info); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(parent, 0o111); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chmod(parent, 0o700); err != nil {
+			t.Error(err)
+		}
+	})
+
+	if dev, err := directoryDevice(parent); err != nil || dev != uint64(info.Dev) {
+		t.Fatalf("parent device=%d, want %d, err=%v", dev, info.Dev, err)
+	}
+
+	// Explicitly exercise the secure fallback for older kernels as well.
+	fd, err := openAbsoluteDirectoryFallback(parent, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(fd)
+	var fallback unix.Stat_t
+	if err := unix.Fstat(fd, &fallback); err != nil || fallback.Dev != info.Dev || fallback.Ino != info.Ino {
+		t.Fatalf("fallback did not open the same directory: %+v err=%v", fallback, err)
+	}
+
+	// The actual target remains opened for reads and writable-access checks.
+	targetFD, err := openAbsoluteDirectory(child)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(targetFD)
+	if err := checkWritableAccess(targetFD); err != nil {
+		t.Fatal(err)
+	}
+	if os.Geteuid() != 0 {
+		fd, err := openAbsoluteDirectory(parent)
+		if err == nil {
+			unix.Close(fd)
+			t.Fatal("ordinary directory open bypassed read permissions")
+		}
+		if !errors.Is(err, unix.EACCES) {
+			t.Fatalf("expected EACCES from ordinary directory open, got %v", err)
+		}
+	}
+}
+
+func TestDirectoryDeviceRejectsSymlinks(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "dir")
+	if err := os.MkdirAll(filepath.Join(dir, "child"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{link, filepath.Join(link, "child")} {
+		if _, err := directoryDevice(name); err == nil {
+			t.Fatalf("directoryDevice followed symlink %q", name)
+		}
+		if fd, err := openAbsoluteDirectoryFallback(name, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC); err == nil {
+			unix.Close(fd)
+			t.Fatalf("fallback followed symlink %q", name)
+		}
+	}
+	var info unix.Stat_t
+	if err := unix.Stat("/", &info); err != nil {
+		t.Fatal(err)
+	}
+	if dev, err := directoryDevice("/"); err != nil || dev != uint64(info.Dev) {
+		t.Fatalf("root device=%d, want %d, err=%v", dev, info.Dev, err)
 	}
 }
