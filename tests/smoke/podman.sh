@@ -11,7 +11,7 @@
 #
 # Environment:
 #   CONTAINER_ENGINE  podman (default)
-#   PORT              host loopback port (default 18082)
+#   PORT              host WebUI port (default 18082)
 #   SUDO              privilege command for the host tmpfs mount (default sudo)
 #
 # SELinux relabels the new tmpfs with container_file_t when SELinux is enabled.
@@ -73,7 +73,7 @@ $engine run -d --name "$name" --read-only \
     "$image" >/dev/null
 running=1
 
-host_ip=$(hostname -I | awk '{print $1}')
+host_ip=$(hostname -I | awk '{for (i=1;i<=NF;i++) if ($i ~ /^[0-9]+\./) {print $i; exit}}')
 [[ -n $host_ip ]] || fail "no host IPv4 address"
 origin="http://$host_ip:$port"
 for _ in {1..60}; do

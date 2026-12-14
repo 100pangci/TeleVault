@@ -58,10 +58,15 @@ if [[ $archive_host != /* || ! $archive_host =~ ^/[a-zA-Z0-9_./@+-]+$ ]]; then
     printf 'Invalid archive directory: use a normalized absolute path without spaces\n' >&2
     exit 2
 fi
-if [[ ! $bind =~ ^[0-9a-fA-F:.]+$ && ! $bind =~ ^\[[0-9a-fA-F:]+\]$ ]] || [[ ! $port =~ ^[0-9]+$ ]] || ((10#$port < 1 || 10#$port > 65535)); then
+if [[ ! $bind =~ ^[0-9a-fA-F:.]+$ && ! $bind =~ ^\[[0-9a-fA-F:.]+\]$ ]] || [[ ! $port =~ ^[0-9]{1,5}$ ]] || ((10#$port < 1 || 10#$port > 65535)); then
     printf 'Invalid TELEVAULT_BIND or TELEVAULT_PORT\n' >&2
     exit 2
 fi
+# Podman requires brackets around IPv6 addresses in PublishPort.
+if [[ $bind == *:* && $bind != \[*\] ]]; then
+    bind="[$bind]"
+fi
+port=$((10#$port))
 files=("$units/vault.network" "$units/televault.container")
 if ((with_proxy)); then files+=("$units/vault-out.network" "$units/v2rayn-data.volume" "$units/v2rayn.container"); fi
 for file in "${files[@]}"; do

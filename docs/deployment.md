@@ -73,9 +73,9 @@ Open `http://NAS_IP:8086` from your LAN. Compose publishes only a fixed-destinat
 
 局域网访问 `http://NAS_IP:8086`。Compose 的入站组件只转发固定 WebUI 地址，应用仍处于内部网络；Quadlet 使用 Podman 端口转发。代理接口不会发布。
 
-Set `TELEVAULT_BIND=127.0.0.1 TELEVAULT_PORT=8086` for a local-only Compose deployment, or set these variables before running the Quadlet installer. For an existing Quadlet edit `PublishPort` and run `systemctl --user daemon-reload`. An SSH tunnel is optional: `ssh -N -L 8086:127.0.0.1:8086 SERVER`. For remote access use HTTPS and a trusted reverse proxy, not direct exposure to the Internet.
+Set `TELEVAULT_BIND=127.0.0.1 TELEVAULT_PORT=8086` for a local-only Compose deployment, or set these variables before running the Quadlet installer. For IPv6, use `TELEVAULT_BIND='[::1]'` (loopback) or `TELEVAULT_BIND='[::]'` (all IPv6 interfaces); the host and engine must support IPv6 publishing. For an existing Quadlet edit `PublishPort`, run `systemctl --user daemon-reload`, then `systemctl --user restart televault.service`. An SSH tunnel is optional: `ssh -N -L 8086:127.0.0.1:8086 SERVER`. For remote access use HTTPS and a trusted reverse proxy, not direct exposure to the Internet.
 
-设置 `TELEVAULT_BIND=127.0.0.1` 可仅允许本机访问；安装 Quadlet 前也可设置该变量。远程访问可使用 SSH 隧道或 HTTPS 反向代理，请勿将管理界面直接暴露公网。
+设置 `TELEVAULT_BIND=127.0.0.1` 可仅允许本机访问；安装 Quadlet 前也可设置该变量。IPv6 绑定使用 `[::1]` 或 `[::]`（需宿主机和容器引擎支持）；已安装的 Quadlet 修改 `PublishPort` 后需重载并重启服务。远程访问可使用 SSH 隧道或 HTTPS 反向代理，请勿将管理界面直接暴露公网。
 
 IPv4 and IPv6 literal addresses and localhost are accepted automatically. For DNS names (including LAN hostnames), configure `TELEVAULT_UI_HOST` in Compose or `TV_HOST` in Quadlet as comma-separated names (optionally including ports). A proxy should preserve the original Host. Arbitrary DNS names cannot safely be accepted automatically: an attacker-controlled name could rebind to the NAS and bypass browser same-origin protection.
 

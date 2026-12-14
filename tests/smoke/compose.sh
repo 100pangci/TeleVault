@@ -7,7 +7,7 @@
 #   TELEVAULT_IMAGE   application image (default: televault:check)
 #   V2RAYN_IMAGE      v2rayN WebAPI image for the independent deployment
 #                     (default: televault-webapi:ci, built by ci-webapi.sh)
-#   PORT              host loopback port (default 18081)
+#   PORT              host WebUI port (default 18081)
 #   SUDO              privilege command for cleaning container-owned host files
 #                     (default sudo)
 #
@@ -92,7 +92,7 @@ export TELEVAULT_ARCHIVE_HOST="$base/archive"
 export TELEVAULT_USERNS_MODE=host
 # Exercise the published host address, never the container bridge address.
 export TELEVAULT_BIND=0.0.0.0 TELEVAULT_PORT="$port" TELEVAULT_UI_HOST=nas.test
-host_ip=$(hostname -I | awk '{print $1}')
+host_ip=$(hostname -I | awk '{for (i=1;i<=NF;i++) if ($i ~ /^[0-9]+\./) {print $i; exit}}')
 [[ -n $host_ip ]] || fail "no host IPv4 address"
 export TELEVAULT_IMAGE="$image"
 
@@ -125,6 +125,27 @@ api_setup() {
         "$base/storage.json" >/dev/null || fail "direct /archive target was not saved"
     jq -e '.Status.archive.Ready == true' "$base/storage.json" >/dev/null ||
         fail "/archive is not writable through the Compose host mount"
+}
+
+# Use a positive control before attempting forbidden destinations. Unlike
+# wget, a TCP connect cannot mistake an HTTP refusal for network isolation.
+check_isolation() {
+    local id=$1
+    shift
+    docker run --rm --network "container:$id" python:3.13-alpine python -c '
+import socket
+import sys
+
+with socket.create_connection(("127.0.0.1", 8080), timeout=3):
+    pass
+for endpoint in sys.argv[1:]:
+    host, port = endpoint.rsplit(":", 1)
+    try:
+        with socket.create_connection((host, int(port)), timeout=3):
+            sys.exit("Unexpected direct connectivity to " + endpoint)
+    except OSError:
+        pass
+' "$@" || fail "network isolation probe failed"
 }
 
 check_common() {
@@ -160,12 +181,9 @@ check_common() {
     forward=$(docker compose -p "$project" -f "$file" -f "$compose_host" ps -q ui-forward)
     ingress_ip=$(docker inspect -f '{{range $name, $net := .NetworkSettings.Networks}}{{if ne $name "televault-internal"}}{{$net.IPAddress}}{{end}}{{end}}' "$forward")
     [[ -n $ingress_ip ]] || fail "forwarder missing ingress address"
-    if docker run --rm --network "container:$id" alpine:3.22 sh -c "wget -q -T 3 -O /dev/null http://$ingress_ip:8080"; then
-        fail "TeleVault can reach the forwarder ingress network"
-    fi
-    if docker run --rm --network "container:$id" alpine:3.22 sh -c 'wget -q -T 3 -O /dev/null http://1.1.1.1'; then
-        fail "TeleVault has direct external connectivity"
-    fi
+    # Prove the probe works using the local UI socket first. An image pull,
+    # namespace setup or a broken probe must fail the smoke test.
+    check_isolation "$id" "$ingress_ip:8080" "1.1.1.1:443"
 }
 
 if [[ $mode != independent ]]; then
@@ -228,9 +246,7 @@ docker compose -p "$project" -f "$compose_independent" -f "$compose_host" \
 # able to fall back to a direct TCP connection to a Telegram DC.
 docker stop "$proxy_id" >/dev/null
 id=$(docker compose -p "$project" -f "$compose_independent" -f "$compose_host" ps -q televault)
-if docker run --rm --network "container:$id" alpine:3.22 nc -z -w 3 149.154.167.51 443; then
-    fail "Telegram is directly reachable with the proxy stopped"
-fi
+check_isolation "$id" "149.154.167.51:443"
 
 docker compose -p "$project" -f "$compose_independent" -f "$compose_host" down -v --remove-orphans >/dev/null
 running=0
