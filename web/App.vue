@@ -612,6 +612,15 @@ const label = (s: string) =>
                     )
                   }}
                 </button>
+                <button
+                  type="button"
+                  class="tonal"
+                  @click="run(() => proxy('refresh'))"
+                >
+                  <RefreshCw aria-hidden="true" />{{
+                    t("立即更新订阅", "Refresh subscriptions", "立即更新訂閱")
+                  }}
+                </button>
               </div>
               <small>{{
                 t(
@@ -621,15 +630,6 @@ const label = (s: string) =>
                 )
               }}</small>
             </form>
-            <button
-              type="button"
-              class="tonal"
-              @click="run(() => proxy('refresh'))"
-            >
-              <RefreshCw aria-hidden="true" />{{
-                t("立即更新订阅", "Refresh subscriptions", "立即更新訂閱")
-              }}
-            </button>
             <h2>
               {{ steps[3] }} <small>({{ nodes.length }})</small>
             </h2>
@@ -659,6 +659,7 @@ const label = (s: string) =>
                 class="node-tile"
                 type="button"
                 :aria-label="node.Name || node.ID"
+                :title="node.Name || node.ID"
                 :aria-pressed="node.ID === live.Proxy?.NodeID"
                 @click="run(() => proxy('switch', node.ID))"
               >

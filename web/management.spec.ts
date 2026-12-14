@@ -203,6 +203,7 @@ test("authenticated proxy list strips server and subscription details", async ({
       req.headers.authorization === "Bearer " + key
     )
       data = [
+        { indexId: "node-6", remarks: "Test node", address: secret },
         { indexId: "node-7", remarks: "Test node", address: secret },
         {
           indexId: "node-8",
@@ -230,11 +231,13 @@ test("authenticated proxy list strips server and subscription details", async ({
     );
     await button(page, "Load nodes").click();
     expect(await (await response).text()).not.toContain(secret);
-    await expect(button(page, "Test node")).toBeVisible();
-    await expect(button(page, "Test node")).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
+    const duplicates = page.getByRole("button", {
+      name: "Test node",
+      exact: true,
+    });
+    await expect(duplicates).toHaveCount(2);
+    await expect(duplicates.first()).toHaveAttribute("aria-pressed", "false");
+    await expect(duplicates.last()).toHaveAttribute("aria-pressed", "true");
     await expect(page.locator(".node-tile[aria-pressed=true]")).toHaveCount(1);
     await expect(
       page.getByText(
@@ -244,6 +247,15 @@ test("authenticated proxy list strips server and subscription details", async ({
     await page.getByLabel("Search nodes").fill("Long node");
     await expect(page.locator(".node-tile")).toHaveCount(1);
     await page.getByLabel("Search nodes").clear();
+    const cardHeight = await page
+      .locator(".node-tile")
+      .last()
+      .evaluate((el) => el.getBoundingClientRect().height);
+    expect(cardHeight).toBeLessThan(140);
+    await expect(page.locator(".node-tile").last()).toHaveAttribute(
+      "title",
+      /^Long node /,
+    );
     await expect(page.getByText(/^Long node /)).toBeVisible();
     await page.screenshot({
       path: test.info().outputPath("proxy-nodes.png"),
