@@ -8,15 +8,18 @@ import (
 	"fmt"
 	"math"
 	"path"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
 )
 
 // Archive copies the staged file <stage>/<Task>/<Name> to
-// <Target.Path>/<Task>/<Name>, verifies the digest, commits without
-// overwriting, and persists a receipt below <data>/receipts. The identity must
-// be the Status.Identity returned by a Probe of the same target; a changed
+// <Target.Path>/<Name>, verifies the digest, commits without overwriting
+// (adding a task-specific suffix if needed), and persists a receipt below
+// <data>/receipts. The identity must be the Status.Identity returned by a
+// Probe of the same target; a changed
 // mount or directory aborts the archive.
 func Archive(ctx context.Context, stage, data string, t Target, identity string, r Request) (string, error) {
 	return ArchiveProgress(ctx, stage, data, t, identity, r, nil)
@@ -113,33 +116,10 @@ func ArchiveProgress(ctx context.Context, stage, data string, t Target, identity
 		return "", errors.New("storage: insufficient free space")
 	}
 
-	taskFD, err := openChildDirectory(evidence.fd, r.Task, true, true)
-	if err != nil {
-		return "", fmt.Errorf("storage: open task directory: %w", err)
-	}
-	defer unix.Close(taskFD)
-	var taskInfo unix.Stat_t
-	if err := unix.Fstat(taskFD, &taskInfo); err != nil {
-		return "", fmt.Errorf("storage: stat task directory: %w", err)
-	}
-	if taskInfo.Mode&unix.S_IFMT != unix.S_IFDIR {
-		return "", errors.New("storage: task destination is not a directory")
-	}
-	if taskMount, ok := statMountID(taskFD); !ok || taskMount != evidence.mountID {
-		return "", errors.New("storage: cannot verify task directory mount")
-	}
-	free, _, readOnly, err := statFilesystem(taskFD)
-	if err != nil {
-		return "", err
-	}
-	if readOnly {
-		return "", errors.New("storage: destination filesystem is read-only")
-	}
-	if uint64(free) < required {
-		return "", errors.New("storage: insufficient free space")
-	}
-
-	temporary, err := copyToTemp(ctx, source, taskFD, r, progress, func() error {
+	// The verified directory handle is the destination itself. Task IDs only
+	// isolate staging files and receipts, not the final archive layout.
+	targetFD := evidence.fd
+	checkTarget := func() error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -153,74 +133,38 @@ func ArchiveProgress(ctx context.Context, stage, data string, t Target, identity
 		if current.status.Identity != identity {
 			return errors.New("storage: target changed during archive")
 		}
-		if !current.status.Ready {
-			if current.status.Free < t.MinFree {
-				return errors.New("storage: insufficient free space during archive")
-			}
-			return errors.New("storage: target became unavailable during archive")
-		}
 		if current.status.Free < t.MinFree {
 			return errors.New("storage: insufficient free space during archive")
 		}
-		return directoryUnchanged(evidence.fd, r.Task, taskInfo)
-	})
+		if !current.status.Ready || current.evidence == nil {
+			return errors.New("storage: target became unavailable during archive")
+		}
+		return nil
+	}
+	temporary, err := copyToTemp(ctx, source, targetFD, r, progress, checkTarget)
 	if err != nil {
 		return "", err
 	}
-	defer func() { _ = unix.Unlinkat(taskFD, temporary, 0) }()
-	if _, err := verifyFileAt(ctx, taskFD, temporary, r.Size, r.SHA256); err != nil {
+	defer func() { _ = unix.Unlinkat(targetFD, temporary, 0) }()
+	if _, err := verifyFileAt(ctx, targetFD, temporary, r.Size, r.SHA256); err != nil {
 		return "", fmt.Errorf("storage: verify temporary file: %w", err)
 	}
 
-	// Re-check the target after the copy and prove that the task directory is
-	// still reachable through the pinned target handle.
-	again, err := inspectTarget(t)
+	// A no-replace commit makes collisions safe even with other writers.
+	// Verify every reused file and remember the actual name in the receipt.
+	finalName, err := commitArchiveFile(ctx, targetFD, temporary, r, checkTarget)
 	if err != nil {
 		return "", err
 	}
-	if again.evidence != nil {
-		_ = unix.Close(again.evidence.fd)
-	}
-	if again.evidence == nil || again.status.Identity != identity ||
-		again.status.Identity != inspection.status.Identity {
-		return "", errors.New("storage: target changed during archive")
-	}
-	if uint64(again.status.Free) < uint64(t.MinFree) {
-		return "", errors.New("storage: insufficient free space before commit")
-	}
-	if err := directoryUnchanged(evidence.fd, r.Task, taskInfo); err != nil {
-		return "", fmt.Errorf("storage: %w", err)
-	}
-
-	err = commitTemporary(taskFD, temporary, taskFD, r.Name)
-	if errors.Is(err, unix.EEXIST) {
-		// A previous attempt may have committed just before a crash.
-		_ = unix.Unlinkat(taskFD, temporary, 0)
-	} else if err != nil {
-		return "", fmt.Errorf("storage: commit archive: %w", err)
-	}
-	if err = syncDirectory(taskFD); err != nil {
+	if err := syncDirectory(targetFD); err != nil {
 		return "", fmt.Errorf("storage: synchronize destination: %w", err)
 	}
-	finalInfo, err := verifyFileAt(ctx, taskFD, r.Name, r.Size, r.SHA256)
+	finalInfo, err := verifyFileAt(ctx, targetFD, finalName, r.Size, r.SHA256)
 	if err != nil {
 		return "", fmt.Errorf("storage: verify committed file: %w", err)
 	}
-
-	// The final target check happens after commit so a receipt is only
-	// persisted while the path still names the verified mount.
-	last, err := inspectTarget(t)
-	if err != nil {
+	if err := checkTarget(); err != nil {
 		return "", err
-	}
-	if last.evidence != nil {
-		_ = unix.Close(last.evidence.fd)
-	}
-	if last.evidence == nil || last.status.Identity != identity {
-		return "", errors.New("storage: target changed during commit")
-	}
-	if err := directoryUnchanged(evidence.fd, r.Task, taskInfo); err != nil {
-		return "", fmt.Errorf("storage: %w", err)
 	}
 
 	mount := receiptMount{Point: t.Path}
@@ -242,7 +186,7 @@ func ArchiveProgress(ctx context.Context, stage, data string, t Target, identity
 		SHA256:      r.SHA256,
 		Size:        r.Size,
 		Mount:       mount,
-		Destination: path.Join(t.Path, r.Task, r.Name),
+		Destination: path.Join(t.Path, finalName),
 		Committed:   modificationTime(finalInfo).Format(time.RFC3339Nano),
 	}
 	raw, err := marshalReceipt(value)
@@ -301,19 +245,107 @@ func replayReceipt(ctx context.Context, t Target, identity string, r Request, va
 // passes a pinned target handle so the check cannot race a path replacement.
 // A stale or damaged target must never let the caller clean staging.
 func verifyReceiptTarget(ctx context.Context, targetFD int, t Target, r Request, value receipt) error {
-	expected := path.Join(t.Path, r.Task, r.Name)
-	if value.Mount.Point != t.Path || value.Destination != expected {
+	if value.Mount.Point != t.Path {
 		return errors.New("storage: receipt belongs to another target")
 	}
-	taskFD, err := openChildDirectory(targetFD, r.Task, false, true)
-	if err != nil {
-		return fmt.Errorf("storage: receipt target is unavailable: %w", err)
+	// Existing receipts from the nested layout must remain replayable after
+	// upgrading. Never move or delete already archived files implicitly.
+	if value.Destination == path.Join(t.Path, r.Task, r.Name) {
+		taskFD, err := openChildDirectory(targetFD, r.Task, false, true)
+		if err != nil {
+			return fmt.Errorf("storage: receipt target is unavailable: %w", err)
+		}
+		defer unix.Close(taskFD)
+		var info unix.Stat_t
+		if err := unix.Fstat(taskFD, &info); err != nil {
+			return err
+		}
+		if _, err := verifyFileAt(ctx, taskFD, r.Name, r.Size, r.SHA256); err != nil {
+			return fmt.Errorf("storage: receipt target file cannot be verified: %w", err)
+		}
+		return directoryUnchanged(targetFD, r.Task, info)
 	}
-	defer unix.Close(taskFD)
-	if _, err := verifyFileAt(ctx, taskFD, r.Name, r.Size, r.SHA256); err != nil {
+
+	name := path.Base(value.Destination)
+	if value.Destination != path.Join(t.Path, name) || !archiveNameMatches(r, name) {
+		return errors.New("storage: receipt belongs to another target")
+	}
+	if _, err := verifyFileAt(ctx, targetFD, name, r.Size, r.SHA256); err != nil {
 		return fmt.Errorf("storage: receipt target file cannot be verified: %w", err)
 	}
 	return nil
+}
+
+const archiveNameAttempts = 100
+
+// archiveName tries the original filename first. The stable suffix makes a
+// retry after commit but before receipt persistence recover the same file.
+// Keep the extension and ensure the result fits in a Linux filename even
+// when the original name uses the full 255 bytes or multibyte runes.
+func archiveName(r Request, attempt int) string {
+	if attempt == 0 {
+		return r.Name
+	}
+	ext := path.Ext(r.Name)
+	if ext == r.Name {
+		ext = ""
+	}
+	stem := strings.TrimSuffix(r.Name, ext)
+	suffix := " (" + r.Task + ")"
+	if attempt > 1 {
+		suffix = fmt.Sprintf(" (%s-%d)", r.Task, attempt)
+	}
+	// Unusually long extensions are truncated only when necessary.
+	ext = truncateFilename(ext, 255-len(suffix)-1)
+	stem = truncateFilename(stem, 255-len(suffix)-len(ext))
+	return stem + suffix + ext
+}
+
+func truncateFilename(name string, maxBytes int) string {
+	for len(name) > maxBytes {
+		_, size := utf8.DecodeLastRuneInString(name)
+		name = name[:len(name)-size]
+	}
+	return name
+}
+
+func archiveNameMatches(r Request, name string) bool {
+	for i := 0; i < archiveNameAttempts; i++ {
+		if archiveName(r, i) == name {
+			return true
+		}
+	}
+	return false
+}
+
+func commitArchiveFile(ctx context.Context, fd int, temporary string, r Request, checkTarget func() error) (string, error) {
+	for i := 0; i < archiveNameAttempts; i++ {
+		if err := checkTarget(); err != nil {
+			return "", err
+		}
+		name := archiveName(r, i)
+		err := commitTemporary(fd, temporary, fd, name)
+		if err == nil {
+			return name, nil
+		}
+		if !errors.Is(err, unix.EEXIST) {
+			return "", fmt.Errorf("storage: commit archive: %w", err)
+		}
+		_, verifyErr := verifyFileAt(ctx, fd, name, r.Size, r.SHA256)
+		if verifyErr == nil {
+			// The identical file may be from an earlier interrupted attempt.
+			if err := unix.Unlinkat(fd, temporary, 0); err != nil {
+				return "", fmt.Errorf("storage: remove temporary file: %w", err)
+			}
+			return name, nil
+		}
+		if !errors.Is(verifyErr, errArchiveFileConflict) {
+			return "", fmt.Errorf("storage: verify existing file: %w", verifyErr)
+		}
+		// A regular file with different bytes owns this name. Leave it intact
+		// and try the next deterministic candidate with the same temporary file.
+	}
+	return "", errors.New("storage: too many conflicting archive filenames")
 }
 
 func requiredSpace(size, minFree int64) (uint64, error) {

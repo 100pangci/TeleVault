@@ -336,7 +336,7 @@ func (w *progressWriter) Write(buffer []byte) (int, error) {
 	return written, err
 }
 
-// copyToTemp writes below the already-verified task directory, hashes while
+// copyToTemp writes below the already-verified target directory, hashes while
 // copying, and synchronizes the bytes before any commit attempt. The check
 // callback revalidates the target periodically during long copies; progress is
 // called with the cumulative copied byte count after each successful write.
@@ -407,6 +407,8 @@ func copyToTemp(ctx context.Context, source *os.File, destinationFD int, request
 	return name, nil
 }
 
+var errArchiveFileConflict = errors.New("archived file has different size or content")
+
 // verifyFileAt re-reads name below directoryFD and verifies its size and
 // digest. It is used for both the temporary file and an existing destination.
 func verifyFileAt(ctx context.Context, directoryFD int, name string, size int64, digest string) (unix.Stat_t, error) {
@@ -425,8 +427,16 @@ func verifyFileAt(ctx context.Context, directoryFD int, name string, size int64,
 	if err := unix.Fstat(fd, &info); err != nil {
 		return unix.Stat_t{}, err
 	}
-	if info.Mode&unix.S_IFMT != unix.S_IFREG || info.Size != size {
-		return unix.Stat_t{}, errors.New("archived file has different metadata")
+	if info.Mode&unix.S_IFMT != unix.S_IFREG {
+		return unix.Stat_t{}, errors.New("archived path is not a regular file")
+	}
+	directoryMount, directoryOK := statMountID(directoryFD)
+	fileMount, fileOK := statMountID(fd)
+	if !directoryOK || !fileOK || directoryMount != fileMount {
+		return unix.Stat_t{}, errors.New("archived file crosses a mount point")
+	}
+	if info.Size != size {
+		return unix.Stat_t{}, errArchiveFileConflict
 	}
 	hasher := sha256.New()
 	read, err := io.Copy(hasher, &contextReader{ctx: ctx, reader: file})
@@ -434,7 +444,7 @@ func verifyFileAt(ctx context.Context, directoryFD int, name string, size int64,
 		return unix.Stat_t{}, err
 	}
 	if read != size || hex.EncodeToString(hasher.Sum(nil)) != digest {
-		return unix.Stat_t{}, errors.New("archived file has different content")
+		return unix.Stat_t{}, errArchiveFileConflict
 	}
 	// The open descriptor may still refer to the old inode after a replacement.
 	current, err := fileInfoAt(directoryFD, name)

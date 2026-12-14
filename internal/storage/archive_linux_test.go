@@ -71,7 +71,7 @@ func (f *archiveFixture) archive() (string, error) {
 }
 
 func (f *archiveFixture) destination() string {
-	return filepath.Join(f.targetDir, f.task, f.name)
+	return filepath.Join(f.targetDir, f.name)
 }
 
 func (f *archiveFixture) receiptPath(t *testing.T) string {
@@ -105,6 +105,10 @@ func TestArchiveDirect(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(f.stage, f.task, f.name)); err != nil {
 		t.Fatalf("staging was removed: %v", err)
+	}
+	entries, err := os.ReadDir(f.targetDir)
+	if err != nil || len(entries) != 1 || entries[0].Name() != f.name || entries[0].IsDir() {
+		t.Fatalf("expected one flat archive file: %v err=%v", entries, err)
 	}
 
 	receipts := filepath.Join(f.data, "receipts")
@@ -183,10 +187,10 @@ func TestArchiveReceiptBindsTargetPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if value.Destination != filepath.Join(other, f.task, f.name) || value.Mount.Point != other {
+	if value.Destination != filepath.Join(other, f.name) || value.Mount.Point != other {
 		t.Fatalf("re-pointed archive kept the old receipt: %+v", value)
 	}
-	content, err := os.ReadFile(filepath.Join(other, f.task, f.name))
+	content, err := os.ReadFile(filepath.Join(other, f.name))
 	if err != nil || string(content) != string(f.content) {
 		t.Fatalf("re-pointed content=%q err=%v", content, err)
 	}
@@ -241,25 +245,119 @@ func TestArchiveProgress(t *testing.T) {
 
 func TestArchiveDoesNotOverwrite(t *testing.T) {
 	f := newArchiveFixture(t)
-	if err := os.MkdirAll(filepath.Dir(f.destination()), 0o750); err != nil {
-		t.Fatal(err)
-	}
 	existing := []byte("existing")
 	if err := os.WriteFile(f.destination(), existing, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if raw, err := f.archive(); err == nil || raw != "" {
-		t.Fatalf("conflict accepted: %q err=%v", raw, err)
+	// Also occupy the first suffixed candidate, with different bytes of the
+	// same size, to test both size and digest collisions.
+	firstCandidate := filepath.Join(f.targetDir, archiveName(f.request, 1))
+	other := []byte(strings.Repeat("x", len(f.content)))
+	if err := os.WriteFile(firstCandidate, other, 0o600); err != nil {
+		t.Fatal(err)
 	}
-	content, err := os.ReadFile(f.destination())
-	if err != nil || string(content) != string(existing) {
-		t.Fatalf("existing file changed: %q err=%v", content, err)
+	raw, err := f.archive()
+	if err != nil || !MatchesReceipt(raw, f.request) {
+		t.Fatalf("collision was not safely resolved: %q err=%v", raw, err)
+	}
+	value, err := parseReceipt([]byte(raw))
+	if err != nil || value.Destination != filepath.Join(f.targetDir, archiveName(f.request, 2)) {
+		t.Fatalf("receipt destination mismatch: %+v err=%v", value, err)
+	}
+	for name, want := range map[string][]byte{f.destination(): existing, firstCandidate: other, value.Destination: f.content} {
+		content, err := os.ReadFile(name)
+		if err != nil || string(content) != string(want) {
+			t.Fatalf("%s content=%q err=%v", name, content, err)
+		}
+	}
+	if replay, err := f.archive(); err != nil || replay != raw {
+		t.Fatalf("suffixed receipt did not replay: %q err=%v", replay, err)
+	}
+	// Simulate a crash after the final rename but before the receipt write.
+	if err := os.Remove(f.receiptPath(t)); err != nil {
+		t.Fatal(err)
+	}
+	if replay, err := f.archive(); err != nil || replay != raw {
+		t.Fatalf("unreceipted commit was not recovered: %q err=%v", replay, err)
+	}
+	entries, err := os.ReadDir(f.targetDir)
+	if err != nil || len(entries) != 3 {
+		t.Fatalf("expected three files and no temporaries: %v err=%v", entries, err)
+	}
+	if err := os.WriteFile(value.Destination, other, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if replay, err := f.archive(); err == nil || replay != "" {
+		t.Fatalf("damaged suffixed destination replayed: %q err=%v", replay, err)
 	}
 	if _, err := os.Stat(filepath.Join(f.stage, f.task, f.name)); err != nil {
-		t.Fatalf("staging was removed on conflict: %v", err)
+		t.Fatalf("staging was removed: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(f.data, "receipts")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("receipt directory created on conflict: %v", err)
+}
+
+func TestArchiveLegacyReceipt(t *testing.T) {
+	f := newArchiveFixture(t)
+	raw, err := f.archive()
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, err := parseReceipt([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyDir := filepath.Join(f.targetDir, f.task)
+	if err := os.Mkdir(legacyDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	value.Destination = filepath.Join(legacyDir, f.name)
+	if err := os.Rename(f.destination(), value.Destination); err != nil {
+		t.Fatal(err)
+	}
+	legacyRaw, err := marshalReceipt(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f.receiptPath(t), legacyRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if replay, err := f.archive(); err != nil || replay != string(legacyRaw) {
+		t.Fatalf("legacy receipt did not replay: %q err=%v", replay, err)
+	}
+	if _, err := os.Stat(f.destination()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("legacy receipt created a new flat file: %v", err)
+	}
+	if err := os.Remove(value.Destination); err != nil {
+		t.Fatal(err)
+	}
+	if replay, err := f.archive(); err == nil || replay != "" {
+		t.Fatalf("missing legacy destination replayed: %q err=%v", replay, err)
+	}
+}
+
+func TestArchiveLongFilenameCollision(t *testing.T) {
+	f := newArchiveFixture(t)
+	name := strings.Repeat("影", 83) + ".mp4"
+	f.request.Name = name
+	if err := os.Rename(filepath.Join(f.stage, f.task, f.name), filepath.Join(f.stage, f.task, name)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.targetDir, name), []byte("existing"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := f.archive()
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, err := parseReceipt([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	actual := filepath.Base(value.Destination)
+	if err := validateName(actual); err != nil || !strings.HasSuffix(actual, ".mp4") || actual == name {
+		t.Fatalf("invalid renamed file %q: %v", actual, err)
+	}
+	if content, err := os.ReadFile(value.Destination); err != nil || string(content) != string(f.content) {
+		t.Fatalf("wrong archived content: %q err=%v", content, err)
 	}
 }
 
@@ -281,7 +379,7 @@ func TestArchiveIdempotentExistingFile(t *testing.T) {
 	if _, err := os.Stat(f.receiptPath(t)); err != nil {
 		t.Fatalf("receipt was not persisted: %v", err)
 	}
-	matches, err := filepath.Glob(filepath.Join(f.targetDir, f.task, ".televault-*"))
+	matches, err := filepath.Glob(filepath.Join(f.targetDir, ".televault-*"))
 	if err != nil || len(matches) != 0 {
 		t.Fatalf("temporary files left: %v err=%v", matches, err)
 	}
@@ -308,21 +406,21 @@ func TestArchiveRejectsSymlinks(t *testing.T) {
 			t.Fatalf("destination unexpectedly created: %v", err)
 		}
 	})
-	t.Run("destination task", func(t *testing.T) {
+	t.Run("destination file", func(t *testing.T) {
 		f := newArchiveFixture(t)
 		outside := filepath.Join(f.root, "outside")
-		if err := os.Mkdir(outside, 0o700); err != nil {
+		if err := os.WriteFile(outside, f.content, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Symlink(outside, filepath.Join(f.targetDir, f.task)); err != nil {
+		if err := os.Symlink(outside, f.destination()); err != nil {
 			t.Skipf("symlinks unavailable: %v", err)
 		}
 		if raw, err := f.archive(); err == nil || raw != "" {
-			t.Fatalf("symlink task directory archived: %q err=%v", raw, err)
+			t.Fatalf("symlink destination archived: %q err=%v", raw, err)
 		}
-		entries, err := os.ReadDir(outside)
-		if err != nil || len(entries) != 0 {
-			t.Fatalf("wrote through a symlink: %v err=%v", entries, err)
+		content, err := os.ReadFile(outside)
+		if err != nil || string(content) != string(f.content) {
+			t.Fatalf("modified symlink target: %q err=%v", content, err)
 		}
 	})
 }
@@ -375,7 +473,7 @@ func TestArchiveRejectsInvalidInputs(t *testing.T) {
 		if _, err := f.archive(); err == nil {
 			t.Fatal("digest mismatch accepted")
 		}
-		matches, err := filepath.Glob(filepath.Join(f.targetDir, f.task, ".televault-*"))
+		matches, err := filepath.Glob(filepath.Join(f.targetDir, ".televault-*"))
 		if err != nil || len(matches) != 0 {
 			t.Fatalf("temporary files left: %v err=%v", matches, err)
 		}

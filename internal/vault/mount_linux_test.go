@@ -173,7 +173,7 @@ func TestRealMountConfirmation(t *testing.T) {
 	if !errors.Is(s.archive(ctx, j), errAwaitingConfirmation) || sent.Load() != 1 {
 		t.Fatalf("expected one prompt, got %d", sent.Load())
 	}
-	if _, e = os.Stat(filepath.Join(target.Path, j.ID)); !os.IsNotExist(e) {
+	if entries, err := os.ReadDir(target.Path); err != nil || len(entries) != 0 {
 		t.Fatal("wrote before confirmation")
 	}
 	c, e := s.request(j.Backend)
@@ -184,7 +184,7 @@ func TestRealMountConfirmation(t *testing.T) {
 			t.Fatal("decline not respected")
 		}
 	}
-	if _, e = os.Stat(filepath.Join(target.Path, j.ID)); !os.IsNotExist(e) {
+	if entries, err := os.ReadDir(target.Path); err != nil || len(entries) != 0 {
 		t.Fatal("wrote after decline")
 	}
 	s.cleanArchivePrompts(ctx, "")
@@ -220,19 +220,29 @@ func TestRealMountConfirmation(t *testing.T) {
 	if complete.Load() != 1 || progressSent.Load() != 1 || progressEdited.Load() != 2 {
 		t.Fatal("missing single batch completion summary")
 	}
+	entries, e := os.ReadDir(target.Path)
+	must(t, e)
+	if len(entries) != 3 {
+		t.Fatalf("expected exactly three flat archive files: %v", entries)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			t.Fatalf("unexpected task subdirectory: %s", entry.Name())
+		}
+	}
 	var receipt2 string
 	must(t, q.QueryRow(`SELECT receipt FROM files WHERE job=? AND name=?`, second.ID, f2.Name).Scan(&receipt2))
 	if !storage.MatchesReceipt(receipt2, storage.Request{Task: second.ID, Backend: second.Backend, Name: f2.Name, Size: f2.Size, SHA256: f2.SHA}) {
 		t.Fatal("second task receipt mismatch")
 	}
-	got2, e := os.ReadFile(filepath.Join(target.Path, second.ID, f2.Name))
+	got2, e := os.ReadFile(filepath.Join(target.Path, f2.Name))
 	must(t, e)
 	if string(got2) != name2 {
 		t.Fatal("second file mismatched")
 	}
 
 	for _, f := range files {
-		got, e := os.ReadFile(filepath.Join(target.Path, j.ID, f.Name))
+		got, e := os.ReadFile(filepath.Join(target.Path, f.Name))
 		must(t, e)
 		if string(got) != f.Name {
 			t.Fatal("archive content mismatch")

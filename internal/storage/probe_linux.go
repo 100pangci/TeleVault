@@ -16,7 +16,6 @@ import (
 
 type targetEvidence struct {
 	fd       int
-	mountID  uint64
 	entry    mountEntry
 	hasEntry bool
 }
@@ -177,7 +176,6 @@ func inspectTarget(t Target) (*inspection, error) {
 		status: status,
 		evidence: &targetEvidence{
 			fd:       fd,
-			mountID:  mountID,
 			entry:    entry,
 			hasEntry: hasEntry,
 		},

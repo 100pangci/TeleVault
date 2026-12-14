@@ -86,7 +86,7 @@ IP 地址及 localhost 自动允许。域名（包括局域网主机名）需加
 1. Read the one-time setup token from `docker compose -f deploy/compose/compose.yaml logs televault` or `journalctl --user -u televault.service`, then visit `http://NAS_IP:8086` and create the administrator. / 查看首次启动日志中的初始化令牌，打开局域网地址并创建管理员。
 2. Enter `http://v2rayn:5080`, `socks5://v2rayn:10808` and the management key, or the actual internal endpoints. Import a subscription or choose a node, then run the proxy checks. Do not expose management or SOCKS ports publicly. / 填写代理内网地址和管理密钥，选择节点并通过检查。详见[代理说明](proxy.md)。
 3. Sign into Telegram, configure the Bot token, numeric owner ID and private-chat allowlist. Select staging limits, the default target name and its storage policy. Run checks and start. / 登录 Telegram、填写 Bot 和用户信息，设置暂存容量、目标和策略，完成自检后启动。
-4. Test with one small permitted file. Compare the staged and final sizes, check the task receipt and verify the host file under `<archive>/<task ID>/`. / 用小文件确认目标目录、任务回执和最终内容均正确。
+4. Test with one small permitted file. Compare the staged and final sizes, check the task receipt and verify the host file directly under the configured archive target directory. / 用小文件确认目标目录、任务回执和最终内容均正确。
 
 `TV_HOST` accepts comma-separated trusted hostnames or exact host:port entries. `TV_TLS_CERT` and `TV_TLS_KEY` enable direct HTTPS. `TV_DATA` defaults to `/data`; `TV_STAGES` adds deployment-approved staging paths. Keep `/data` and backups private: they contain credentials and sessions. / 不要把管理网页直接暴露到公网；数据和备份含凭据与会话，须严格限制权限。
 
