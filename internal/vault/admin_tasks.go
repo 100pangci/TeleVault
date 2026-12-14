@@ -16,6 +16,8 @@ func (m *management) taskAction(ctx context.Context, op string, in input) (any, 
 		return nil, errors.New("database")
 	}
 	switch op {
+	case "archive_all":
+		return s.archiveAll(ctx, 0)
 	case "detail":
 		return s.Get(ctx, 0, in.ID)
 	case "list":

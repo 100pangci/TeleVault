@@ -21,11 +21,13 @@ import (
 )
 
 type service struct {
-	archiveMu   sync.RWMutex // exclude target edits during decisions and writes
-	promptMu    sync.Mutex   // serialize archive prompt cleanup
-	messageMu   sync.Mutex   // serialize task-card edits
-	progress    atomic.Pointer[archiveProgress]
-	probeTarget func(storage.Target) (storage.Status, error)
+	archiveMu            sync.RWMutex      // exclude target edits during decisions and writes
+	promptMu             sync.Mutex        // serialize archive prompt delivery, handoff and cleanup
+	archivePreviewText   map[string]string // guarded by promptMu
+	archiveEditNotBefore map[int]time.Time // guarded by promptMu
+	messageMu            sync.Mutex        // serialize task-card edits
+	progress             atomic.Pointer[archiveProgress]
+	probeTarget          func(storage.Target) (storage.Status, error)
 	Config
 	q        queue
 	api      *proxy.Client

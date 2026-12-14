@@ -495,6 +495,7 @@ type botRecorder struct {
 	editedMarkup []string
 	answered     []string
 	deleteError  string
+	editError    string
 }
 
 func (r *botRecorder) handler(t *testing.T) http.HandlerFunc {
@@ -527,9 +528,13 @@ func (r *botRecorder) handler(t *testing.T) http.HandlerFunc {
 			id, _ := strconv.Atoi(req.FormValue("message_id"))
 			r.editedIDs = append(r.editedIDs, id)
 			r.editedMarkup = append(r.editedMarkup, req.FormValue("reply_markup"))
+			body := r.editError
 			r.mu.Unlock()
 			w.Header().Set("Content-Type", "application/json")
-			fmt.Fprint(w, `{"ok":true,"result":true}`)
+			if body == "" {
+				body = `{"ok":true,"result":true}`
+			}
+			fmt.Fprint(w, body)
 		case strings.HasSuffix(req.URL.Path, "/deleteMessage"):
 			if e := req.ParseMultipartForm(1 << 20); e != nil {
 				t.Errorf("deleteMessage form: %v", e)

@@ -94,7 +94,7 @@ func (s *service) cleanArchivePrompts(ctx context.Context, request string) {
 	// A pending request must never lose its message. An approved, declined,
 	// superseded or invalidated ID can never become pending again.
 	query := `SELECT p.request,p.bot,p.chat,p.msg FROM archive_prompt_messages p
-	WHERE p.bot=? AND p.due<=unixepoch()
+	WHERE p.bot=? AND p.due<=unixepoch() AND p.request NOT LIKE 'preview:%'
 	AND NOT EXISTS (SELECT 1 FROM archive_requests r WHERE r.id=p.request AND r.state='pending')`
 	args := []any{s.bot.ID()}
 	if request != "" {
@@ -125,6 +125,7 @@ func (s *service) cleanArchivePrompts(ctx context.Context, request string) {
 		}
 		err := s.retireArchivePrompt(ctx, p)
 		if err == nil {
+			delete(s.archiveEditNotBefore, p.msg)
 			_, _ = s.q.ExecContext(ctx, `DELETE FROM archive_prompt_messages WHERE bot=? AND chat=? AND msg=?`, p.bot, p.chat, p.msg)
 			continue
 		}
@@ -140,6 +141,7 @@ func (s *service) cleanArchivePrompts(ctx context.Context, request string) {
 func (s *service) archivePromptLoop(ctx context.Context) {
 	for ctx.Err() == nil {
 		if s.online.Load() {
+			s.refreshArchivePreviews(ctx)
 			s.cleanArchivePrompts(ctx, "")
 		}
 		wait(ctx, 3*time.Second)

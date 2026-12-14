@@ -8,6 +8,7 @@ import (
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -324,6 +325,44 @@ func (s *service) handle(ctx context.Context, b *bot.Bot, u *models.Update) {
 				fmt.Fprintf(&summary, "%s %s · %s · ready=%t · %s / %s\n", t.Name, t.Path, t.Strategy, st.Ready, formatBytes(st.Free), formatBytes(st.Total))
 			}
 			answer(text(lang, "storage_report", summary.String()))
+		case "/archive_all":
+			if callback || arg != "" {
+				return fail(CodeInvalid, invalid)
+			}
+			result, e := s.archiveAll(ctx, user)
+			if e != nil {
+				return e
+			}
+			if result.Tasks == 0 {
+				answer(text(lang, "archive_all_empty"))
+				return nil
+			}
+			answer(text(lang, "archive_all_done", result.Tasks, result.Files, result.Targets))
+		case "/storage_page", "/storage_preview_page":
+			if !callback || user != s.Owner {
+				return errUnauthorized
+			}
+			args := strings.Fields(arg)
+			preview := cmd == "/storage_preview_page"
+			var request string
+			if preview {
+				if len(args) != 1 {
+					return invalid
+				}
+			} else {
+				if len(args) != 2 {
+					return invalid
+				}
+				request = args[0]
+			}
+			page, e := strconv.Atoi(args[len(args)-1])
+			if e != nil {
+				return invalid
+			}
+			if e = s.archivePage(ctx, m, request, page, preview); e != nil {
+				return e
+			}
+			notice = text(lang, "archive_page_updated")
 		case "/storage_confirm", "/storage_decline":
 			if !callback || user != s.Owner {
 				return errUnauthorized

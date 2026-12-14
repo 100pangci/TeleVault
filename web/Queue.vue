@@ -19,6 +19,7 @@ import {
   Plus,
   ChevronLeft,
   ChevronRight,
+  Archive,
 } from "lucide-vue-next";
 import StatusBadge from "./StatusBadge.vue";
 import ProgressBar from "./ProgressBar.vue";
@@ -68,6 +69,31 @@ async function load(index: number) {
   });
   page.value = index;
   loaded.value = true;
+}
+async function archiveAll() {
+  const title = t("全部归档", "Archive all", "全部歸檔");
+  if (
+    !(await confirmAction(
+      title,
+      t(
+        "请求所有已暂存任务归档（不限当前筛选和分页）。需要确认的挂载仍需主人批准，可在 Telegram 或存储目标页确认。",
+        "Request archiving for all staged tasks, across all filters and pages. Mounts that require confirmation still need approval in Telegram or Storage targets.",
+        "請求所有已暫存任務歸檔（不限目前篩選和分頁）。需要確認的掛載仍需擁有者批准，可在 Telegram 或儲存目標頁確認。",
+      ),
+    ))
+  )
+    return;
+  const result = await api<{ Tasks: number; Files: number; Targets: number }>(
+    "tasks/archive_all",
+  );
+  message.value = result.Tasks
+    ? t(
+        `已请求归档 ${result.Tasks} 个任务 · ${result.Files} 个文件`,
+        `Archive requested: ${result.Tasks} tasks · ${result.Files} files`,
+        `已請求歸檔 ${result.Tasks} 個任務 · ${result.Files} 個檔案`,
+      )
+    : t("暂无待归档任务", "No staged tasks to archive", "暫無待歸檔任務");
+  await load(page.value);
 }
 async function act(op: string, id = "") {
   if (
@@ -119,6 +145,11 @@ async function act(op: string, id = "") {
       </select>
       <button class="tonal" @click="run(() => load(page))">
         <RefreshCw aria-hidden="true" />{{ t("刷新", "Refresh", "重新整理") }}
+      </button>
+      <button class="tonal" type="button" @click="run(archiveAll)">
+        <Archive aria-hidden="true" />{{
+          t("全部归档", "Archive all", "全部歸檔")
+        }}
       </button>
     </div>
     <small

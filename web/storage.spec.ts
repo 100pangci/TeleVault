@@ -206,3 +206,48 @@ test("archive decisions are localized separately from genuine storage errors", a
   await expect(declined).toContainText("本次掛載已暫緩歸檔");
   await expect(offline).toContainText("儲存服務無法使用");
 });
+
+test("archive all operates across task filters without approving mounts", async ({
+  page,
+}) => {
+  const request = page
+    .getByTestId("request")
+    .filter({ hasText: "req-decline" });
+  await request.getByRole("button", { name: "Decline" }).click();
+  await expect(request).toContainText("Declined");
+  await nav(page, "Tasks");
+  await page.getByLabel("Filter").selectOption("COMPLETED");
+  await expect(page.locator(".task-entry")).toHaveCount(2);
+  await page.getByRole("button", { name: "Archive all", exact: true }).click();
+  await expect(page.getByRole("dialog")).toContainText(
+    "across all filters and pages",
+  );
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Cancel", exact: true })
+    .click();
+  await expect(page.getByRole("dialog")).not.toBeVisible();
+  await page.getByRole("button", { name: "Archive all", exact: true }).click();
+  const response = page.waitForResponse((r) =>
+    r.url().endsWith("/api/tasks/archive_all"),
+  );
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Confirm action" })
+    .click();
+  expect(await (await response).json()).toEqual({
+    Tasks: 4,
+    Files: 2,
+    Targets: 3,
+  });
+  await expect(page.getByRole("status")).toContainText(
+    "Archive requested: 4 tasks",
+  );
+  await nav(page, "Storage targets");
+  await expect(
+    page.getByTestId("request").filter({ hasText: "req-decline" }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByTestId("request").filter({ hasText: "req-pending" }),
+  ).toContainText("Pending");
+});

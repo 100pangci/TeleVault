@@ -164,7 +164,23 @@ Dates may also be YYYY-MM-DD (UTC)
 /tasks [STATE] list tasks; /task TASK_ID details
 /pause /resume /cancel /retry /archive TASK_ID
 /clean TASK_ID [TASK_ID...] remove staging for failed or cancelled tasks
+/archive_all — request archiving for all staged tasks (owner only). Files for each confirmation-required target are grouped into one updated message.
 /queue /status /storage /flush /node /language`,
+
+		"archive_batch_title":    "Archive to %s?",
+		"archive_batch_size":     "%d files · %s total · %s free",
+		"archive_preview_title":  "Staged files for %s",
+		"archive_preview_size":   "%d files · %s staged",
+		"archive_preview_hint":   "Storage is not ready. Files are staged; confirmation will appear when it is ready.",
+		"archive_batch_hint":     "Only the current file list will be approved. New files require another confirmation.",
+		"archive_batch_confirm":  "All files (%d)",
+		"archive_batch_decline":  "Not now",
+		"archive_batch_page":     "Page %d of %d",
+		"archive_all_done":       "Archive requested: %d tasks, %d files, %d targets. Confirmation is still required where configured.",
+		"archive_all_empty":      "No staged tasks to archive.",
+		"archive_page_updated":   "Archive list updated.",
+		"archive_batch_complete": "Archive batch completed for %s.",
+
 		"err_invalid":      "Request failed. Check permissions, link, arguments, proxy, or storage. Send /help for usage.",
 		"err_forward":      "Could not correlate this forwarded message. Forward the file alone or send the original link.",
 		"err_unauthorized": "You are not allowed to do that.",
@@ -234,7 +250,23 @@ Dates may also be YYYY-MM-DD (UTC)
 /tasks [状态] 任务列表；/task 任务ID 详情
 /pause /resume /cancel /retry /archive 任务ID
 /clean 任务ID [任务ID...] 清理失败或取消任务的暂存文件
+/archive_all 全部归档（仅主人）；需要确认的目标会将所有已暂存文件自动合并到一条更新的消息中。
 /queue /status /storage /flush /node /language`,
+
+		"archive_batch_title":    "归档到 %s？",
+		"archive_batch_size":     "%d 个文件 · 共 %s · 可用 %s",
+		"archive_preview_title":  "等待存储就绪 · %s",
+		"archive_preview_size":   "%d 个文件 · 共 %s 已暂存",
+		"archive_preview_hint":   "存储暂不可用，文件已暂存；存储就绪后将在此消息中发起确认。",
+		"archive_batch_hint":     "仅批准当前清单中的文件，新文件需要重新确认。",
+		"archive_batch_confirm":  "全部归档（%d）",
+		"archive_batch_decline":  "暂不归档",
+		"archive_batch_page":     "第 %d / %d 页",
+		"archive_all_done":       "已请求全部归档：%d 个任务、%d 个文件、%d 个目标。需要确认的挂载仍需批准。",
+		"archive_all_empty":      "暂无待归档任务。",
+		"archive_page_updated":   "归档清单已更新。",
+		"archive_batch_complete": "%s 本批确认文件已全部归档。",
+
 		"err_invalid":      "无法执行。请检查权限、链接、参数、代理或存储状态。发送 /help 查看用法。",
 		"err_forward":      "无法关联这条转发的消息。请单独转发文件，或直接发送原始链接。",
 		"err_unauthorized": "没有权限执行此操作。",
@@ -304,7 +336,23 @@ Dates may also be YYYY-MM-DD (UTC)
 /tasks [狀態] 任務列表；/task 任務ID 詳情
 /pause /resume /cancel /retry /archive 任務ID
 /clean 任務ID [任務ID...] 清理失敗或取消任務的暫存檔案
+/archive_all 全部歸檔（僅擁有者）；需要確認的目標會將所有已暫存檔案自動合併到一則更新的訊息中。
 /queue /status /storage /flush /node /language`,
+
+		"archive_batch_title":    "歸檔到 %s？",
+		"archive_batch_size":     "%d 個檔案 · 共 %s · 可用 %s",
+		"archive_preview_title":  "等待儲存就緒 · %s",
+		"archive_preview_size":   "%d 個檔案 · 共 %s 已暫存",
+		"archive_preview_hint":   "儲存暫時無法使用，檔案已暫存；儲存就緒後將在此訊息中發起確認。",
+		"archive_batch_hint":     "僅批准目前清單中的檔案，新檔案需要重新確認。",
+		"archive_batch_confirm":  "全部歸檔（%d）",
+		"archive_batch_decline":  "暫不歸檔",
+		"archive_batch_page":     "第 %d / %d 頁",
+		"archive_all_done":       "已請求全部歸檔：%d 個任務、%d 個檔案、%d 個目標。需要確認的掛載仍需批准。",
+		"archive_all_empty":      "暫無待歸檔任務。",
+		"archive_page_updated":   "歸檔清單已更新。",
+		"archive_batch_complete": "%s 本批確認檔案已全部歸檔。",
+
 		"err_invalid":      "無法執行。請檢查權限、連結、參數、代理或儲存狀態。傳送 /help 查看用法。",
 		"err_forward":      "無法關聯這則轉送的訊息。請單獨轉送檔案，或直接傳送原始連結。",
 		"err_unauthorized": "沒有權限執行此操作。",

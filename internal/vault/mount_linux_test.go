@@ -80,11 +80,18 @@ func TestRealMountConfirmation(t *testing.T) {
 		t.Fatalf("unexpected mount: %+v", st)
 	}
 	target.Device = st.Device
-	var sent, deleted atomic.Int32
+	var sent, deleted, complete atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/sendMessage"):
-			sent.Add(1)
+			if strings.Contains(r.FormValue("text"), "Archive batch completed") {
+				complete.Add(1)
+			} else {
+				sent.Add(1)
+				if !strings.Contains(r.FormValue("text"), "first.txt") || !strings.Contains(r.FormValue("text"), "third.txt") {
+					t.Error("missing aggregated file names")
+				}
+			}
 			fmt.Fprint(w, `{"ok":true,"result":{"message_id":17}}`)
 		case strings.HasSuffix(r.URL.Path, "/deleteMessage"):
 			if r.FormValue("chat_id") != "9" || r.FormValue("message_id") != "17" {
@@ -122,6 +129,17 @@ func TestRealMountConfirmation(t *testing.T) {
 		files = append(files, f)
 	}
 	must(t, q.stage(j, files))
+	second, e := q.add(9, "media", Source{Peer: "second"}, false)
+	must(t, e)
+	_, e = q.Exec(`UPDATE jobs SET state='DOWNLOADING' WHERE id=?`, second.ID)
+	must(t, e)
+	dir2 := filepath.Join(s.Stage, second.ID)
+	must(t, os.Mkdir(dir2, 0700))
+	name2 := "third.txt"
+	must(t, os.WriteFile(filepath.Join(dir2, name2), []byte(name2), 0600))
+	f2, e := digest(filepath.Join(dir2, name2))
+	must(t, e)
+	must(t, q.stage(second, []file{f2}))
 	j, e = q.claim(true)
 	must(t, e)
 	if !errors.Is(s.archive(ctx, j), errAwaitingConfirmation) || sent.Load() != 1 {
@@ -157,6 +175,26 @@ func TestRealMountConfirmation(t *testing.T) {
 		t.Fatal("approved prompt not removed")
 	}
 	must(t, s.archive(ctx, j))
+	if complete.Load() != 0 {
+		t.Fatal("batch completed before second job")
+	}
+	second, e = q.claim(true)
+	must(t, e)
+	must(t, s.archive(ctx, second))
+	if complete.Load() != 1 {
+		t.Fatal("missing single batch completion summary")
+	}
+	var receipt2 string
+	must(t, q.QueryRow(`SELECT receipt FROM files WHERE job=? AND name=?`, second.ID, f2.Name).Scan(&receipt2))
+	if !storage.MatchesReceipt(receipt2, storage.Request{Task: second.ID, Backend: second.Backend, Name: f2.Name, Size: f2.Size, SHA256: f2.SHA}) {
+		t.Fatal("second task receipt mismatch")
+	}
+	got2, e := os.ReadFile(filepath.Join(target.Path, second.ID, f2.Name))
+	must(t, e)
+	if string(got2) != name2 {
+		t.Fatal("second file mismatched")
+	}
+
 	for _, f := range files {
 		got, e := os.ReadFile(filepath.Join(target.Path, j.ID, f.Name))
 		must(t, e)
@@ -169,6 +207,10 @@ func TestRealMountConfirmation(t *testing.T) {
 			t.Fatal("receipt mismatch")
 		}
 		must(t, s.cleanup())
+	}
+	must(t, s.cleanup())
+	if _, e = os.Stat(dir2); !os.IsNotExist(e) {
+		t.Fatal("second staging retained")
 	}
 	if _, e = os.Stat(dir); !os.IsNotExist(e) || sent.Load() != 2 {
 		t.Fatal("cleanup or grant consumption failed")

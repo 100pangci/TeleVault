@@ -101,12 +101,12 @@ func TestArchivePromptDecisionDeletesMessage(t *testing.T) {
 }
 
 func TestArchivePromptSupersededAndDetached(t *testing.T) {
-	s, _, q, rec := newBotService(t)
+	s, client, q, rec := newBotService(t)
 	target, status, pending := archivePromptFixture(t, s)
 	_ = s.authorize(t.Context(), target, *status, pending)
 	first, e := s.request(target.Name)
 	must(t, e)
-	// A changed manifest creates a new request. Only the obsolete card closes.
+	// A changed manifest creates a new request but edits the same card.
 	_, e = q.Exec(`UPDATE files SET sha=? WHERE name='a'`, strings.Repeat("b", 64))
 	must(t, e)
 	pending, e = s.pending(target.Name)
@@ -117,10 +117,17 @@ func TestArchivePromptSupersededAndDetached(t *testing.T) {
 	if first.ID == second.ID {
 		t.Fatal("manifest change kept old request")
 	}
+	// The old callback cannot approve the new manifest or delete the reused message.
+	s.handle(t.Context(), client, archiveCallback(client, first.ID, "storage_confirm", 11, s.Owner))
+	current, e := s.request(target.Name)
+	must(t, e)
+	if current.ID != second.ID || current.State != "pending" {
+		t.Fatal(current)
+	}
 	s.cleanArchivePrompts(t.Context(), "")
 	rec.mu.Lock()
-	if !reflect.DeepEqual(rec.deleted, []int{11}) {
-		t.Errorf("wrong obsolete prompt removed: %v", rec.deleted)
+	if len(rec.deleted) != 0 || len(rec.sent) != 1 || !reflect.DeepEqual(rec.editedIDs, []int{11}) || !strings.Contains(rec.editedMarkup[0], second.ID) || strings.Contains(rec.editedMarkup[0], first.ID) {
+		t.Errorf("prompt not safely reused: sent=%v edits=%v deleted=%v", rec.sent, rec.editedIDs, rec.deleted)
 	}
 	rec.mu.Unlock()
 	status.Ready, status.Identity = false, "detached"
@@ -129,7 +136,7 @@ func TestArchivePromptSupersededAndDetached(t *testing.T) {
 	}
 	s.cleanArchivePrompts(t.Context(), "")
 	rec.mu.Lock()
-	if !reflect.DeepEqual(rec.deleted, []int{11, 12}) {
+	if !reflect.DeepEqual(rec.deleted, []int{11}) {
 		t.Errorf("detach prompt not retired: %v", rec.deleted)
 	}
 	rec.mu.Unlock()
@@ -140,7 +147,7 @@ func TestArchivePromptSupersededAndDetached(t *testing.T) {
 	s.cleanArchivePrompts(t.Context(), "")
 	rec.mu.Lock()
 	defer rec.mu.Unlock()
-	if !reflect.DeepEqual(rec.deleted, []int{11, 12, 13}) {
+	if !reflect.DeepEqual(rec.deleted, []int{11, 12}) {
 		t.Fatalf("configuration change left stale prompt: %v", rec.deleted)
 	}
 }

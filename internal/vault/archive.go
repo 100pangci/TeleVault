@@ -9,10 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"time"
-
-	"github.com/go-telegram/bot"
-	"github.com/go-telegram/bot/models"
 	"televault/internal/storage"
 )
 
@@ -164,55 +160,39 @@ func enough(t storage.Target, st storage.Status, n int64) bool {
 // A declined cycle stays silent even when more downloads arrive. A grant,
 // however, is valid only for the precise set the owner saw.
 func (s *service) authorize(ctx context.Context, t storage.Target, st storage.Status, b batch) error {
+	if st.Identity == "" || len(b) == 0 || !enough(t, st, b.size()) {
+		return errStorage
+	}
+	// Serialize request replacement and prompt handoff with the sweeper and
+	// pagination. The request ID still changes whenever the manifest changes.
+	s.promptMu.Lock()
+	defer s.promptMu.Unlock()
 	c, e := s.request(t.Name)
 	if e != nil && !errors.Is(e, sql.ErrNoRows) {
 		return e
-	}
-	if st.Identity == "" || len(b) == 0 || !enough(t, st, b.size()) {
-		return errStorage
 	}
 	if c.identity == st.Identity && c.State == "declined" {
 		return errArchiveDeclined
 	}
 	hash := b.hash()
 	if c.identity != st.Identity || c.manifest != hash {
-		c = confirmation{ID: rand.Text(), Target: t.Name, State: "pending"}
-		if _, e = s.q.Exec(`INSERT OR REPLACE INTO archive_requests(target,id,identity,manifest,state) VALUES(?,?,?,?,'pending')`, t.Name, c.ID, st.Identity, hash); e != nil {
+		next := confirmation{ID: rand.Text(), Target: t.Name, State: "pending", identity: st.Identity, manifest: hash}
+		if e = s.replaceArchiveRequest(ctx, c, next); e != nil {
 			return e
 		}
+		c = next
 	}
 	if c.State == "approved" {
 		return nil
 	}
+	if c.State != "pending" {
+		return errStorage
+	}
 	if !c.notified && s.online.Load() && s.bot != nil && s.Owner > 0 {
 		c.Path, c.Count, c.Bytes, c.Free = t.Path, len(b), b.size(), st.Free
-		s.sendRequest(ctx, c)
+		s.sendRequest(ctx, c, b)
 	}
 	return errAwaitingConfirmation
-}
-func (s *service) sendRequest(ctx context.Context, c confirmation) {
-	msg, yes, no := "Archive to %s?\n%d files · %s · %s free", "Write now", "Not now"
-	switch s.userLang(ctx, s.Owner) {
-	case LangHans:
-		msg, yes, no = "归档到 %s？\n%d 个文件 · 共 %s · 可用 %s", "确认写入", "暂不写入"
-	case LangHant:
-		msg, yes, no = "歸檔到 %s？\n%d 個檔案 · 共 %s · 可用 %s", "確認寫入", "暫不寫入"
-	}
-	keys := []models.InlineKeyboardButton{{Text: yes, CallbackData: "storage_confirm " + c.ID}, {Text: no, CallbackData: "storage_decline " + c.ID}}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	// Reserve the notification before external I/O. A crash cannot replay it.
-	if changed(s.q.Exec(`UPDATE archive_requests SET notified=1 WHERE id=? AND notified=0 AND state='pending'`, c.ID)) != nil {
-		return
-	}
-	m, e := s.bot.SendMessage(ctx, &bot.SendMessageParams{ChatID: s.Owner, Text: fmt.Sprintf(msg, c.Path, c.Count, formatBytes(c.Bytes), formatBytes(c.Free)), ReplyMarkup: &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{keys}}})
-	if e != nil {
-		_, _ = s.q.Exec(`UPDATE archive_requests SET notified=0 WHERE id=?`, c.ID)
-		return
-	}
-	if m != nil && m.ID > 0 {
-		s.recordArchivePrompt(c.ID, s.bot.ID(), s.Owner, m.ID)
-	}
 }
 func (s *service) decide(ctx context.Context, op, id string) error {
 	s.archiveMu.RLock()
@@ -325,5 +305,11 @@ func (s *service) writeFile(ctx context.Context, t storage.Target, identity stri
 			return e
 		}
 	}
-	return tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return e
+	}
+	if t.Strategy == storage.StrategyMountConfirm && len(b) == 0 {
+		s.archiveBatchComplete(ctx, t.Name)
+	}
+	return nil
 }
