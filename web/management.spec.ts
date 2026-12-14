@@ -42,7 +42,7 @@ test.beforeEach(async ({ page }) => {
     );
   }
   app = spawn(exe, ["-config", cfg, "serve"], {
-    env: { ...process.env, TV_LISTEN: listen, TV_DATA: data },
+    env: { ...process.env, TV_LISTEN: listen, TV_DATA: data, TV_SETUP_TOKEN: credential },
     stdio: "inherit",
   });
   await expect
@@ -56,7 +56,8 @@ test.beforeEach(async ({ page }) => {
     .toBe(true);
   await page.goto(url);
   await page.getByLabel("Language").selectOption("en");
-  await page.locator(".access input").fill(credential);
+  await page.getByLabel(/Setup token/).fill(credential);
+  await page.getByLabel(/Admin password/).fill(credential);
   await button(page, "Create administrator").click();
   await expect(page.locator("nav")).toBeVisible();
   if (process.platform === "linux") {
@@ -85,7 +86,7 @@ test("setup, validation, durable progress and session protection", async ({
     (await page.request.post(url + "/api/config", { data: {} })).status(),
   ).toBe(403);
   await button(page, "Logout").click();
-  await page.locator(".access input").fill(credential);
+  await page.getByLabel(/Admin password/).fill(credential);
   await button(page, "Sign in").click();
   await expect(page.locator("h1")).toHaveText("Proxy nodes");
   await button(page, "Test connection").click();

@@ -73,3 +73,8 @@ The logged-in owner can send or forward documents, videos, audio and photos. The
 ## Validation
 
 See [automated and live acceptance checks](docs/acceptance.md).
+
+**First-time administrator:** enter the one-time setup token shown in the first
+startup logs when creating the administrator. See the setup-token section in
+[deployment](docs/deployment.md) for secret-file and recovery instructions.
+Protect the token and logs as credentials.

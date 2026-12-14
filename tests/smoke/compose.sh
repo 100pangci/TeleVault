@@ -111,8 +111,9 @@ wait_ready() {
 
 api_setup() {
     local origin=$1
+    docker cp "$(docker compose -p "$project" -f "$active_compose" -f "$compose_host" ps -q televault):/data/setup-token" "$base/setup-token"
     curl -fsS -c "$base/cookies" -H 'Content-Type: application/json' -H "Origin: $origin" \
-        -d '{"Create":true,"Password":"Smoke-Test-Password-2026"}' \
+        -d "$(jq -n --rawfile token "$base/setup-token" '{Create:true, Password:"Smoke-Test-Password-2026", SetupToken:$token}')" \
         "$origin/api/login" >"$base/login.json"
     local csrf
     csrf=$(jq -er '.CSRF | select(length > 0)' "$base/login.json") || fail "login did not return a CSRF token"

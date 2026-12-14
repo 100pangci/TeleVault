@@ -17,7 +17,7 @@ test.beforeAll(() => {
 for (const mode of ["code", "qr"])
   test(`Telegram ${mode}: resume a pending sign-in`, async ({ page }) => {
     const child = spawn(exe, ["-test.run=^TestBrowserPromptServer$"], {
-      env: { ...process.env, TV_TEST_PROMPT: mode },
+      env: { ...process.env, TV_TEST_PROMPT: mode, TV_SETUP_TOKEN: "test-setup-token-01234567890123456789" },
     });
     try {
       const lines = createInterface({ input: child.stdout });
@@ -25,7 +25,8 @@ for (const mode of ["code", "qr"])
       expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
       await page.goto(url);
       await page.getByLabel("Language").selectOption("en");
-      await page.locator(".access input").fill(randomUUID());
+      await page.getByLabel(/Setup token/).fill("test-setup-token-01234567890123456789");
+      await page.getByLabel(/Admin password/).fill(randomUUID());
       await page.locator(".access button").click();
       if (mode === "qr") {
         await expect(page.getByAltText("Telegram QR")).toBeVisible();

@@ -99,3 +99,19 @@ For direct access from the Linux host, set `TELEVAULT_UI_HOST` to `BRIDGE_IP:808
 The repository workflow uses `GITHUB_TOKEN` with package write permission for GHCR. For Docker Hub, configure Actions secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` with push access to `televault` and `televault-v2rayn`. Never pass registry credentials as image build arguments. Stable version tags publish `latest`; main builds use `edge`. Both include full commit SHA tags. Pin the deployment to a verified digest when reproducibility matters.
 
 GHCR 使用工作流自带的 `GITHUB_TOKEN`。Docker Hub 需配置上述两个 Actions Secrets，令牌须有两个镜像仓库的推送权限。发布后检查双架构清单、许可证和对应源码可用性，并按需要将 GHCR 包设为公开。需要固定版本时用摘要部署；不要把仓库凭据写入镜像或 Compose 文件。镜像更新前备份 `/data` 和 `/staging`。
+
+### Administrator setup token
+
+A new instance requires a one-time setup token before an administrator can be
+created. The generated token is printed in the first startup log; protect the
+logs. Until setup completes, it is also stored as `/data/setup-token` (mode
+0600) in the data volume. An operator with container access can retrieve it,
+for example, with `docker cp <container>:/data/setup-token ./setup-token` or
+`podman cp <container>:/data/setup-token ./setup-token`; protect and delete the
+local copy afterward. Existing administrators do not need a token.
+
+Alternatively set `TV_SETUP_TOKEN` or mount a secret and set
+`TV_SETUP_TOKEN_FILE` to its path. Supply a cryptographically random token of
+at least 32 bytes; only one source may be set. The persisted token takes
+precedence on restart. Creating the administrator consumes it; deleting the
+admin database is not a supported reset procedure.

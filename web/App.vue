@@ -34,6 +34,7 @@ import Queue from "./Queue.vue";
 const create = ref(false),
   loaded = ref(false),
   pass = ref(""),
+  setupToken = ref(""),
   page = ref(2),
   settings = ref<Settings>(),
   view = ref<any>({}),
@@ -177,7 +178,9 @@ onMounted(() =>
 async function signIn() {
   const v = pass.value;
   pass.value = "";
-  csrf.value = (await api("login", { Password: v, Create: create.value })).CSRF;
+  const token = setupToken.value;
+  setupToken.value = "";
+  csrf.value = (await api("login", { Password: v, Create: create.value, SetupToken: token })).CSRF;
   create.value = false;
   await open();
 }
@@ -286,6 +289,9 @@ const label = (s: string) =>
           : t("管理员登录", "Administrator sign in", "管理員登入")
       }}
     </h1>
+    <label v-if="create">{{ t("初始化令牌（查看首次启动日志或 /data/setup-token）", "Setup token (see first-start logs or /data/setup-token)", "初始化權杖（查看首次啟動日誌或 /data/setup-token）") }}
+      <input v-model="setupToken" type="password" required autocomplete="off" />
+    </label>
     <label
       >{{
         t(

@@ -97,7 +97,7 @@ read -r device fstype <<<"$(findmnt -n -o MAJ:MIN,FSTYPE -T "$base/archive/disk"
     fail "cannot read the tmpfs mount basis: $device $fstype"
 
 curl -fsS -c "$base/cookies" -H 'Content-Type: application/json' -H "Origin: $origin" \
-    -d '{"Create":true,"Password":"Smoke-Test-Password-2026"}' \
+    -d "$(jq -n --rawfile token "$base/data/setup-token" '{Create:true, Password:"Smoke-Test-Password-2026", SetupToken:$token}')" \
     "$origin/api/login" >"$base/login.json"
 csrf=$(jq -er '.CSRF | select(length > 0)' "$base/login.json") || fail "login did not return a CSRF token"
 curl -fsS -b "$base/cookies" -H 'Content-Type: application/json' -H "Origin: $origin" -H "X-CSRF: $csrf" \
