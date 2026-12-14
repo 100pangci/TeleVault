@@ -28,7 +28,7 @@ running=0
 network_created=0
 
 fail() {
-    printf 'podman smoke: %s\n' "$*" >&2
+    printf '::error::podman smoke: %s\n' "$*" >&2
     exit 1
 }
 cleanup() {

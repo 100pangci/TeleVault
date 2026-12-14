@@ -34,7 +34,7 @@ network_created=0
 active_compose=
 
 fail() {
-    printf 'compose smoke: %s\n' "$*" >&2
+    printf '::error::compose smoke: %s\n' "$*" >&2
     exit 1
 }
 for command in docker curl jq openssl; do
@@ -223,6 +223,14 @@ docker compose -p "$project" -f "$compose_independent" -f "$compose_host" \
 docker compose -p "$project" -f "$compose_independent" -f "$compose_host" \
     exec -T v2rayn bash -c 'test -s /licenses/v2rayn/LICENSE && test -s /licenses/v2rayn/SOURCE && grep -q "GENERAL PUBLIC LICENSE" /licenses/v2rayn/LICENSE' ||
     fail "v2rayN GPL license or source offer is missing from the image"
+
+# With the real proxy stopped, a process in TeleVault's namespace must not be
+# able to fall back to a direct TCP connection to a Telegram DC.
+docker stop "$proxy_id" >/dev/null
+id=$(docker compose -p "$project" -f "$compose_independent" -f "$compose_host" ps -q televault)
+if docker run --rm --network "container:$id" alpine:3.22 nc -z -w 3 149.154.167.51 443; then
+    fail "Telegram is directly reachable with the proxy stopped"
+fi
 
 docker compose -p "$project" -f "$compose_independent" -f "$compose_host" down -v --remove-orphans >/dev/null
 running=0

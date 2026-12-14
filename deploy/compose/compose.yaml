@@ -36,6 +36,8 @@ services:
       TV_LISTEN: ":8080"
       TV_DATA: /data
       TV_HOST: "${TELEVAULT_UI_HOST:-}"
+      TV_SETUP_TOKEN: "${TELEVAULT_SETUP_TOKEN:-}"
+      TV_SETUP_TOKEN_FILE: "${TELEVAULT_SETUP_TOKEN_FILE:-}"
     volumes:
       - televault-data:/data
       - televault-staging:/staging

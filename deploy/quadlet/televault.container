@@ -40,6 +40,10 @@ Environment=TV_DATA=/data
 # IP literals and localhost are accepted without configuration.
 #Environment=TV_HOST=televault.example
 
+# Optional pre-generated setup token via a mounted secret file.
+#Secret=televault-setup,target=televault_setup_token,uid=%U,gid=%G,mode=0400
+#Environment=TV_SETUP_TOKEN_FILE=/run/secrets/televault_setup_token
+
 # Optional: terminate TLS in TeleVault instead of a reverse proxy. Mount the
 # key pair read-only and point both variables at the files inside the container.
 #Volume=%h/.config/televault/tls:/run/tls:ro,z
