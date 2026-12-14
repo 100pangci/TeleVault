@@ -6,13 +6,13 @@ import { join } from "node:path";
 import { createServer } from "node:net";
 import { createServer as httpServer } from "node:http";
 import { randomUUID } from "node:crypto";
+import { navigateUI, confirmActionUI, revealNav } from "./browser-ui";
 
 const dir = mkdtempSync(join(tmpdir(), "tv-browser-"));
 const exe = join(dir, process.platform === "win32" ? "tv.exe" : "tv");
 const credential = randomUUID();
 let app: ChildProcess, url: string;
-const nav = (p: Page, name: string) =>
-  p.locator("nav").getByRole("button", { name, exact: true }).click();
+const nav = navigateUI;
 const button = (p: Page, name: string) =>
   p.getByRole("button", { name, exact: true });
 
@@ -42,7 +42,12 @@ test.beforeEach(async ({ page }) => {
     );
   }
   app = spawn(exe, ["-config", cfg, "serve"], {
-    env: { ...process.env, TV_LISTEN: listen, TV_DATA: data, TV_SETUP_TOKEN: credential },
+    env: {
+      ...process.env,
+      TV_LISTEN: listen,
+      TV_DATA: data,
+      TV_SETUP_TOKEN: credential,
+    },
     stdio: "inherit",
   });
   await expect
@@ -56,6 +61,8 @@ test.beforeEach(async ({ page }) => {
     .toBe(true);
   await page.goto(url);
   await page.getByLabel("Language").selectOption("en");
+  if (test.info().title.startsWith("setup, validation"))
+    await page.screenshot({ path: test.info().outputPath("setup.png") });
   await page.getByLabel(/Setup token/).fill(credential);
   await page.getByLabel(/Admin password/).fill(credential);
   await button(page, "Create administrator").click();
@@ -63,6 +70,7 @@ test.beforeEach(async ({ page }) => {
   if (process.platform === "linux") {
     await nav(page, "Services");
     await button(page, "Stop services").click();
+    await confirmActionUI(page);
     await expect(button(page, "Start bot and scheduler")).toBeVisible();
     await nav(page, "Connect v2rayN");
   }
@@ -74,6 +82,8 @@ test.afterEach(() => {
 test("setup, validation, durable progress and session protection", async ({
   page,
 }) => {
+  await expect(page.getByTestId("setup-progress")).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath("wizard.png") });
   await page.getByLabel("SOCKS5").fill("http://localhost:9000");
   await button(page, "Save").click();
   await expect(page.getByRole("alert")).toContainText("Check the input");
@@ -86,6 +96,7 @@ test("setup, validation, durable progress and session protection", async ({
     (await page.request.post(url + "/api/config", { data: {} })).status(),
   ).toBe(403);
   await button(page, "Logout").click();
+  await page.screenshot({ path: test.info().outputPath("login.png") });
   await page.getByLabel(/Admin password/).fill(credential);
   await button(page, "Sign in").click();
   await expect(page.locator("h1")).toHaveText("Proxy nodes");
@@ -100,6 +111,7 @@ test("setup, validation, durable progress and session protection", async ({
   await expect(page.getByLabel("Management Key")).toHaveValue("");
   await expect(page.getByLabel("SOCKS5")).toHaveValue("socks5://127.0.0.1:1");
   await button(page, "Roll back").click();
+  await confirmActionUI(page);
   await expect(page.getByLabel("SOCKS5")).toHaveValue("socks5://v2rayn:10808");
 });
 
@@ -124,6 +136,16 @@ test("shared queue and mobile layout", async ({ page }) => {
   await expect(summary).toContainText("Cancelled");
   await button(page, "Retry").click();
   await expect(summary).toContainText("Queued");
+  await page.screenshot({
+    path: test.info().outputPath("tasks-mobile.png"),
+    fullPage: true,
+  });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.screenshot({
+    path: test.info().outputPath("tasks-desktop.png"),
+    fullPage: true,
+  });
+  await page.setViewportSize({ width: 375, height: 760 });
   for (const name of [
     "Tasks",
     "Overview",
@@ -170,7 +192,14 @@ test("authenticated proxy list strips server and subscription details", async ({
       req.url?.startsWith("/api/profiles?") &&
       req.headers.authorization === "Bearer " + key
     )
-      data = [{ indexId: "node-7", remarks: "Test node", address: secret }];
+      data = [
+        { indexId: "node-7", remarks: "Test node", address: secret },
+        {
+          indexId: "node-8",
+          remarks: "Long node " + "VeryLongNodeName".repeat(12),
+          address: secret,
+        },
+      ];
     else {
       res.writeHead(404);
       res.end();
@@ -192,7 +221,178 @@ test("authenticated proxy list strips server and subscription details", async ({
     await button(page, "Load nodes").click();
     expect(await (await response).text()).not.toContain(secret);
     await expect(button(page, "Test node")).toBeVisible();
+    await expect(page.getByText(/^Long node /)).toBeVisible();
+    await page.screenshot({
+      path: test.info().outputPath("proxy-nodes.png"),
+      fullPage: true,
+    });
+    await page.setViewportSize({ width: 320, height: 640 });
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(320);
   } finally {
     proxy.close();
   }
+});
+
+test("completed setup cursor remains durable while services are stopped", async ({
+  page,
+}) => {
+  // Advance using the production save endpoint through every real wizard page.
+  for (let step = 2; step <= 9; step++) {
+    await expect(page.getByTestId("setup-progress")).toBeVisible();
+    await button(page, "Save & continue").click();
+    await expect(page.getByRole("status")).toHaveText("Saved");
+  }
+  await expect(page.locator("h1")).toHaveText("Services");
+  await expect(page.getByTestId("setup-progress")).toHaveCount(0);
+  await nav(page, "Staging");
+  await expect(button(page, "Save & continue")).toHaveCount(0);
+  await page.getByLabel("Capacity (B)").fill("9007199254740993");
+  await button(page, "Save").click();
+  await expect(page.getByRole("alert")).toContainText("exactly representable");
+  await page.getByLabel("Capacity (B)").fill("53687091201");
+
+  await button(page, "Save").click();
+  await expect(page.getByRole("status")).toHaveText("Saved");
+  await expect(page.locator("h1")).toHaveText("Staging");
+  await page.reload();
+  await expect(page.locator("h1")).toHaveText("Services");
+  await expect(page.getByTestId("setup-progress")).toHaveCount(0);
+  await expect(button(page, "Start bot and scheduler")).toBeVisible();
+  await nav(page, "Staging");
+  await expect(page.getByLabel("Capacity (B)")).toHaveValue("53687091201");
+});
+
+test("responsive design system, local themes, languages and strict CSP", async ({
+  page,
+}) => {
+  test.setTimeout(240000);
+  const violations: string[] = [];
+  page.on("pageerror", (e) => violations.push(e.message));
+  page.on("console", (m) => {
+    if (
+      /content security policy|violat.*directive|refused to (load|apply|execute)/i.test(
+        m.text(),
+      )
+    )
+      violations.push(m.text());
+  });
+  page.on("request", (r) => {
+    if (!r.url().startsWith(url + "/") && !r.url().startsWith("data:"))
+      violations.push(r.url());
+  });
+  await page.reload();
+  await expect(page.locator("h1")).toBeVisible();
+  for (const [width, height] of [
+    [1920, 1080],
+    [1280, 800],
+    [768, 1024],
+    [390, 844],
+    [320, 640],
+  ]) {
+    await page.setViewportSize({ width, height });
+    for (const language of ["en", "zh-CN", "zh-TW"]) {
+      await page.getByLabel("Language").selectOption(language);
+      for (const theme of ["light", "dark"]) {
+        await page.locator(".bar-controls select").nth(1).selectOption(theme);
+        await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+        if (width === 1920 && language === "en") {
+          const ratios = await page.evaluate(() => {
+            const css = getComputedStyle(document.documentElement);
+            function luminance(role: string) {
+              let hex = css
+                .getPropertyValue("--" + role)
+                .trim()
+                .slice(1);
+              if (hex.length === 3)
+                hex = hex
+                  .split("")
+                  .map((c) => c + c)
+                  .join("");
+              const values = [0, 2, 4]
+                .map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+                .map((v) =>
+                  v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4,
+                );
+              return (
+                values[0] * 0.2126 + values[1] * 0.7152 + values[2] * 0.0722
+              );
+            }
+            return [
+              ["on-surface", "surface"],
+              ["on-surface-variant", "surface-container-highest"],
+              ["on-primary", "primary"],
+              ["on-primary-container", "primary-container"],
+              ["on-secondary-container", "secondary-container"],
+              ["on-error-container", "error-container"],
+              ["success", "success-container"],
+              ["warning", "warning-container"],
+              ["running", "running-container"],
+            ].map(([fg, bg]) => {
+              const values = [luminance(fg), luminance(bg)];
+              return (
+                (Math.max(...values) + 0.05) / (Math.min(...values) + 0.05)
+              );
+            });
+          });
+          expect(ratios.every((ratio) => ratio >= 4.5)).toBe(true);
+        }
+
+        // Every actual navigation entry, in all viewport/language/theme combinations.
+        await revealNav(page);
+        const names = await page
+          .locator("nav .nav-item")
+          .evaluateAll((items) =>
+            items.map((e) => e.getAttribute("aria-label")!),
+          );
+        expect(names).toHaveLength(11);
+        for (const name of names) {
+          await navigateUI(page, name);
+          await expect(page.locator("h1")).toHaveText(name);
+          await expect(page.locator("fieldset")).not.toHaveAttribute(
+            "aria-busy",
+            "true",
+          );
+          expect(
+            await page.evaluate(() => document.documentElement.scrollWidth),
+            `${width} ${language} ${theme} ${name}`,
+          ).toBeLessThanOrEqual(width);
+          if (
+            name === names[0] &&
+            language === "en" &&
+            (width === 1920 || width === 390)
+          ) {
+            await page.screenshot({
+              path: test.info().outputPath(`overview-${width}-${theme}.png`),
+              fullPage: true,
+            });
+          }
+        }
+      }
+    }
+  }
+  // Persistent manual choice and live system preference updates.
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("lang", "zh-TW");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.locator(".bar-controls select").nth(1).selectOption("system");
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.getByRole("button", { name: "Menu", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("nav")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("nav")).not.toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Menu", exact: true }),
+  ).toBeFocused();
+  expect(
+    await page
+      .getByRole("button", { name: "Menu", exact: true })
+      .evaluate((e) => getComputedStyle(e).outlineStyle),
+  ).not.toBe("none");
+  expect(violations).toEqual([]);
 });

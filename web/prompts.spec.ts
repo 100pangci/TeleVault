@@ -17,7 +17,11 @@ test.beforeAll(() => {
 for (const mode of ["code", "qr"])
   test(`Telegram ${mode}: resume a pending sign-in`, async ({ page }) => {
     const child = spawn(exe, ["-test.run=^TestBrowserPromptServer$"], {
-      env: { ...process.env, TV_TEST_PROMPT: mode, TV_SETUP_TOKEN: "test-setup-token-01234567890123456789" },
+      env: {
+        ...process.env,
+        TV_TEST_PROMPT: mode,
+        TV_SETUP_TOKEN: "test-setup-token-01234567890123456789",
+      },
     });
     try {
       const lines = createInterface({ input: child.stdout });
@@ -25,11 +29,17 @@ for (const mode of ["code", "qr"])
       expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
       await page.goto(url);
       await page.getByLabel("Language").selectOption("en");
-      await page.getByLabel(/Setup token/).fill("test-setup-token-01234567890123456789");
+      await page
+        .getByLabel(/Setup token/)
+        .fill("test-setup-token-01234567890123456789");
       await page.getByLabel(/Admin password/).fill(randomUUID());
       await page.locator(".access button").click();
       if (mode === "qr") {
         await expect(page.getByAltText("Telegram QR")).toBeVisible();
+        await page.screenshot({
+          path: test.info().outputPath("telegram-qr.png"),
+          fullPage: true,
+        });
         await page.getByRole("button", { name: "Cancel", exact: true }).click();
         await expect(page.getByAltText("Telegram QR")).not.toBeVisible();
         return;
@@ -39,6 +49,12 @@ for (const mode of ["code", "qr"])
         ["Verification code", "193641"],
         ["Two-step verification", randomUUID()],
       ]) {
+        await expect(page.getByLabel(name)).toBeVisible();
+        if (name === "Phone with country code")
+          await page.screenshot({
+            path: test.info().outputPath("telegram-phone.png"),
+            fullPage: true,
+          });
         await page.getByLabel(name).fill(value);
         await page
           .getByRole("button", { name: "Confirm", exact: true })

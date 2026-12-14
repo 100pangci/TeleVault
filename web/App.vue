@@ -5,14 +5,19 @@ import {
   LayoutDashboard,
   ListChecks,
   Settings2,
-  LogOut,
   HardDrive,
   Globe,
-  Send,
   Activity,
   Download,
   Archive,
   RefreshCw,
+  CheckCircle2,
+  AlertCircle,
+  LoaderCircle,
+  ShieldCheck,
+  Smartphone,
+  Bot,
+  Server,
 } from "lucide-vue-next";
 import {
   api,
@@ -25,23 +30,34 @@ import {
   message,
   failure,
   busy,
-  strategyLabel,
+  confirmAction,
   type Settings,
   type Task,
+  type LoginView,
+  type Snapshot,
+  type ConfigView,
+  type ProxyNode,
 } from "./client";
 import Storage from "./Storage.vue";
 import Queue from "./Queue.vue";
+import AppShell from "./AppShell.vue";
+import PageHeader from "./PageHeader.vue";
+import StatusBadge from "./StatusBadge.vue";
+import Dashboard from "./Dashboard.vue";
+import ProgressBar from "./ProgressBar.vue";
+import EmptyState from "./EmptyState.vue";
+import ConfirmDialog from "./ConfirmDialog.vue";
 const create = ref(false),
   loaded = ref(false),
   pass = ref(""),
   setupToken = ref(""),
   page = ref(2),
   settings = ref<Settings>(),
-  view = ref<any>({}),
-  live = ref<any>({}),
+  view = ref<Partial<ConfigView>>({}),
+  live = ref<Snapshot>({}),
   users = ref(""),
   subscription = ref(""),
-  nodes = ref<any[]>([]),
+  nodes = ref<ProxyNode[]>([]),
   answer = ref(""),
   checks = ref<Record<string, boolean>>({});
 const steps = computed(() => [
@@ -58,26 +74,27 @@ const steps = computed(() => [
   t("服务管理", "Services", "服務管理"),
   t("下载任务", "Tasks", "下載任務"),
 ]);
-const menus = [0, 11, 2, 3, 4, 5, 6, 7, 8, 9, 10],
-  icons = [
-    LayoutDashboard,
-    Settings2,
-    Settings2,
-    Globe,
-    Send,
-    Send,
-    Settings2,
-    HardDrive,
-    Archive,
-    ListChecks,
-    Activity,
-    Download,
-  ];
-const login = computed(() => live.value.Login || {}),
+const groups = computed(() => [
+  { name: t("工作台", "Workspace", "工作台"), pages: [0, 11, 8] },
+  { name: t("连接", "Connections", "連線"), pages: [2, 3, 4, 5] },
+  { name: t("设置", "Settings", "設定"), pages: [6, 7, 9, 10] },
+]);
+const icons = [
+  LayoutDashboard,
+  Settings2,
+  Settings2,
+  Globe,
+  Smartphone,
+  Bot,
+  ShieldCheck,
+  HardDrive,
+  Archive,
+  ListChecks,
+  Activity,
+  Download,
+];
+const login = computed<LoginView>(() => live.value.Login || {}),
   tasks = computed<Task[]>(() => live.value.Tasks || []);
-const active = computed(() =>
-  tasks.value.filter((j) => ["DOWNLOADING", "RESOLVING"].includes(j.state)),
-);
 const promptName = computed(() =>
   login.value.Prompt === "phone"
     ? t("手机号（含国家代码）", "Phone with country code", "手機號碼（含國碼）")
@@ -88,42 +105,77 @@ const promptName = computed(() =>
 const configured = computed(() =>
   t("已配置，留空保留", "Configured · leave blank to keep", "已設定，留空保留"),
 );
-const metrics = computed(
-  () =>
-    [
-      [
-        Download,
-        t("下载速度", "Download rate", "下載速度"),
-        bytes(live.value.Speed) + "/s",
-      ],
-      [Activity, t("运行中", "Running", "執行中"), live.value.Running ?? "—"],
-      [
-        Archive,
-        t("等待归档", "Awaiting archive", "等待歸檔"),
-        live.value.Waiting ?? "—",
-      ],
-      [
-        ListChecks,
-        t("待审批归档", "Archive approvals", "待審批歸檔"),
-        (live.value.Storage?.Requests || []).filter(
-          (r: any) => r.State === "pending",
-        ).length,
-      ],
-      [
-        HardDrive,
-        steps.value[7],
-        bytes(live.value.Bytes) + " / " + bytes(settings.value?.MaxBytes),
-      ],
-      [
-        Send,
-        "Telegram",
-        login.value.Account?.Username || login.value.Account?.ID || "—",
-      ],
-      [Send, "Bot", live.value.Bot || "—"],
-      [Globe, "v2rayN", live.value.Proxy?.Version || "—"],
-      [Globe, steps.value[3], live.value.Proxy?.Node || "—"],
-      [Activity, "tdl", live.value.TDL || "—"],
-    ] as const,
+// Step is the server's durable setup cursor. A successful start writes 10;
+// daily saves preserve that cursor, including while the scheduler is stopped.
+const setup = computed(
+  () => !!settings.value && !view.value.Enabled && settings.value.Step < 10,
+);
+const descriptions = computed(() => [
+  t(
+    "实时掌握下载、连接和归档状态。",
+    "Monitor downloads, connections and archives in real time.",
+    "即時掌握下載、連線與歸檔狀態。",
+  ),
+  "",
+  t(
+    "配置独立的代理 WebAPI 和 SOCKS5 连接。",
+    "Configure the dedicated proxy WebAPI and SOCKS5 endpoint.",
+    "設定獨立的代理 WebAPI 與 SOCKS5 連線。",
+  ),
+  t(
+    "管理订阅、测试连接并选择生效节点。",
+    "Manage subscriptions, test connectivity and select a node.",
+    "管理訂閱、測試連線並選擇生效節點。",
+  ),
+  t(
+    "管理下载使用的 Telegram 本地会话。",
+    "Manage the local Telegram session used for downloads.",
+    "管理下載使用的 Telegram 本機工作階段。",
+  ),
+  t(
+    "配置用于接收任务与归档审批的 Bot。",
+    "Configure the bot for tasks and archive approvals.",
+    "設定用於接收任務與歸檔審批的 Bot。",
+  ),
+  t(
+    "指定能够提交下载和操作任务的用户。",
+    "Manage users authorized to submit and control tasks.",
+    "指定能夠提交下載與操作任務的使用者。",
+  ),
+  t(
+    "管理临时文件容量、保留空间及下载并发。",
+    "Manage temporary capacity, reserved space and concurrency.",
+    "管理暫存檔案容量、保留空間與下載並行數。",
+  ),
+  t(
+    "配置归档目标，检查挂载并处理归档审批。",
+    "Configure archive destinations, inspect mounts and approve archive requests.",
+    "設定歸檔目標、檢查掛載與處理歸檔審批。",
+  ),
+  t(
+    "验证服务依赖及存储环境。",
+    "Validate service dependencies and storage environment.",
+    "驗證服務相依項目與儲存環境。",
+  ),
+  t(
+    "管理 Bot 和下载调度器的运行状态。",
+    "Manage the bot and download scheduler.",
+    "管理 Bot 與下載排程器的執行狀態。",
+  ),
+  t(
+    "提交 Telegram 链接并管理下载生命周期。",
+    "Submit Telegram links and manage the download lifecycle.",
+    "提交 Telegram 連結與管理下載生命週期。",
+  ),
+]);
+const serviceText = computed(() =>
+  !view.value.Enabled
+    ? t("已停止", "Stopped", "已停止")
+    : live.value.Online
+      ? t("在线", "Online", "上線")
+      : live.value.Online === false
+        ? t("正在等待连接", "Waiting for connection", "正在等待連線")
+        : t("正在检查", "Checking", "正在檢查"),
 );
 let stream: EventSource | undefined;
 watch(
@@ -151,19 +203,23 @@ function navigate(n: number) {
   failure.value = "";
   window.scrollTo(0, 0);
 }
-function read(res: any) {
+function read(res: ConfigView) {
   view.value = res;
   settings.value = res.Settings;
   users.value = (res.Settings.Users || []).join(", ");
 }
 async function open() {
-  read(await api("config"));
+  read(await api<ConfigView>("config"));
   navigate(view.value.Enabled ? 0 : settings.value!.Step);
   stream?.close();
   stream = new EventSource("/api/events");
   stream.onmessage = (e) => (live.value = JSON.parse(e.data));
   stream.onerror = async () => {
-    if (!(await api("session")).CSRF) csrf.value = "";
+    try {
+      if (!(await api("session")).CSRF) csrf.value = "";
+    } catch {
+      // EventSource retries automatically when the server is temporarily unreachable.
+    }
   };
 }
 onMounted(() =>
@@ -180,12 +236,24 @@ async function signIn() {
   pass.value = "";
   const token = setupToken.value;
   setupToken.value = "";
-  csrf.value = (await api("login", { Password: v, Create: create.value, SetupToken: token })).CSRF;
+  csrf.value = (
+    await api("login", { Password: v, Create: create.value, SetupToken: token })
+  ).CSRF;
   create.value = false;
   await open();
 }
-async function save(step = page.value, rollback = false) {
+async function save(
+  step = setup.value ? page.value : settings.value!.Step,
+  rollback = false,
+) {
   const p = settings.value!;
+  // JSON numbers outside the safe integer range cannot be round-tripped exactly.
+  if (
+    !rollback &&
+    (!Number.isSafeInteger(p.MaxBytes) || !Number.isSafeInteger(p.ReserveBytes))
+  )
+    throw Error("unsafe_capacity");
+  const wasSetup = setup.value;
   read(
     await api(rollback ? "rollback" : "save", {
       Settings: {
@@ -196,36 +264,44 @@ async function save(step = page.value, rollback = false) {
               .split(/[,，\s]+/)
               .map(Number)
           : [],
-        Step: step,
+        Step: setup.value ? step : p.Step,
       },
     }),
   );
-  navigate(settings.value!.Step);
+  if (wasSetup || rollback) navigate(settings.value!.Step);
   message.value = t("已保存", "Saved", "已儲存");
 }
 async function proxy(op: string, value = "") {
   const res = await api("proxy/" + op, { Value: value });
   if (op === "nodes") nodes.value = res;
-  if (op === "subscribe") subscription.value = "";
+  if (op === "subscribe") {
+    subscription.value = "";
+    nodes.value = [];
+  }
   message.value = t("操作成功", "Success");
 }
 async function telegram(op: string) {
   if (
     op === "logout" &&
-    !confirm(
+    !(await confirmAction(
       t(
         "注销本地 Telegram 会话？",
         "Remove the local Telegram session?",
         "登出本機 Telegram 工作階段？",
       ),
-    )
+      t(
+        "此操作会停止服务并移除本地会话。",
+        "This stops services and removes the local session.",
+        "此操作會停止服務與移除本機工作階段。",
+      ),
+    ))
   )
     return;
   const value = answer.value;
   answer.value = "";
   await api("telegram/" + op, { Value: value, ID: login.value.Prompt || "" });
-  live.value = await api("snapshot");
-  read(await api("config"));
+  live.value = await api<Snapshot>("snapshot");
+  read(await api<ConfigView>("config"));
 }
 function detect() {
   const id = login.value.Account?.ID;
@@ -242,6 +318,18 @@ function detect() {
   ).join(", ");
 }
 async function toggle() {
+  if (
+    view.value.Enabled &&
+    !(await confirmAction(
+      t("停止服务？", "Stop services?", "停止服務？"),
+      t(
+        "Bot 和下载调度器将停止运行。",
+        "The bot and download scheduler will stop.",
+        "Bot 與下載排程器將停止執行。",
+      ),
+    ))
+  )
+    return;
   read(await api(view.value.Enabled ? "stop" : "start"));
   if (view.value.Enabled) navigate(0);
 }
@@ -258,85 +346,148 @@ const label = (s: string) =>
   )[s] || s;
 </script>
 <template>
-  <header>
-    <div class="brand"><Vault />TeleVault</div>
-    <div class="row">
-      <select v-model="lang" aria-label="Language">
-        <option value="zh-CN">简体中文</option>
-        <option value="zh-TW">繁體中文</option>
-        <option value="en">English</option></select
-      ><button
-        v-if="csrf"
-        class="plain"
-        aria-label="Logout"
-        @click="
-          run(async () => {
-            await api('logout');
-            csrf = '';
-          })
+  <AppShell
+    :authenticated="!!csrf && !!settings"
+    :page="page"
+    :steps="steps"
+    :icons="icons"
+    :groups="groups"
+    @navigate="navigate"
+  >
+    <form v-if="!csrf" class="access panel" @submit.prevent="run(signIn)">
+      <div class="access-heading">
+        <div class="brand-mark"><Vault aria-hidden="true" /></div>
+        <p class="eyebrow">
+          {{
+            create
+              ? t(
+                  "首次初始化 · 1 / 10",
+                  "First-time setup · 1 / 10",
+                  "首次初始化 · 1 / 10",
+                )
+              : t("管理控制台", "Management console", "管理控制台")
+          }}
+        </p>
+        <h1>
+          {{
+            create
+              ? steps[1]
+              : t("管理员登录", "Administrator sign in", "管理員登入")
+          }}
+        </h1>
+        <p>
+          {{
+            create
+              ? t(
+                  "创建管理员以安全地配置 TeleVault。",
+                  "Create an administrator to securely configure TeleVault.",
+                  "建立管理員以安全設定 TeleVault。",
+                )
+              : t(
+                  "登录以管理下载和归档。",
+                  "Sign in to manage downloads and archives.",
+                  "登入以管理下載與歸檔。",
+                )
+          }}
+        </p>
+      </div>
+      <label v-if="create"
+        >{{
+          t(
+            "初始化令牌（查看首次启动日志或 /data/setup-token）",
+            "Setup token (see first-start logs or /data/setup-token)",
+            "初始化權杖（查看首次啟動日誌或 /data/setup-token）",
+          )
+        }}
+        <input
+          v-model="setupToken"
+          type="password"
+          required
+          autocomplete="off"
+        />
+      </label>
+      <label
+        >{{
+          t(
+            "管理员密码 · 至少 12 个字符",
+            "Admin password · 12 characters minimum",
+            "管理員密碼 · 至少 12 個字元",
+          )
+        }}
+        <input
+          v-model="pass"
+          type="password"
+          minlength="12"
+          maxlength="256"
+          required
+          :autocomplete="create ? 'new-password' : 'current-password'"
+        />
+      </label>
+      <div v-if="failure" class="notice" role="alert">
+        <AlertCircle aria-hidden="true" />{{ text(failure) }}
+      </div>
+      <button :disabled="busy || !loaded">
+        <LoaderCircle v-if="busy" aria-hidden="true" />{{
+          create ? steps[1] : t("登录", "Sign in", "登入")
+        }}
+      </button>
+    </form>
+    <div v-else-if="settings" class="stack">
+      <PageHeader
+        :title="steps[page]"
+        :description="descriptions[page]"
+        :eyebrow="
+          setup && page >= 2 && page <= 10
+            ? t('首次初始化', 'First-time setup', '首次初始化')
+            : groups.find((g) => g.pages.includes(page))?.name
         "
       >
-        <LogOut />
-      </button>
-    </div>
-  </header>
-  <form v-if="!csrf" class="access" @submit.prevent="run(signIn)">
-    <small v-if="create">01 / 10</small>
-    <h1>
-      {{
-        create
-          ? steps[1]
-          : t("管理员登录", "Administrator sign in", "管理員登入")
-      }}
-    </h1>
-    <label v-if="create">{{ t("初始化令牌（查看首次启动日志或 /data/setup-token）", "Setup token (see first-start logs or /data/setup-token)", "初始化權杖（查看首次啟動日誌或 /data/setup-token）") }}
-      <input v-model="setupToken" type="password" required autocomplete="off" />
-    </label>
-    <label
-      >{{
-        t(
-          "管理员密码 · 至少 12 个字符",
-          "Admin password · 12 characters minimum",
-          "管理員密碼 · 至少 12 個字元",
-        )
-      }}<input
-        v-model="pass"
-        type="password"
-        minlength="12"
-        maxlength="256"
-        required
-        :autocomplete="create ? 'new-password' : 'current-password'"
-    /></label>
-    <p v-if="failure" role="alert">{{ text(failure) }}</p>
-    <button :disabled="busy || !loaded">
-      {{ create ? steps[1] : t("登录", "Sign in", "登入") }}
-    </button>
-  </form>
-  <main v-else-if="settings">
-    <nav>
-      <button
-        v-for="n in menus"
-        :key="n"
-        :class="{ active: page === n }"
-        @click="navigate(n)"
+        <StatusBadge
+          v-if="page === 0 || page === 10"
+          :tone="
+            !view.Enabled ? 'neutral' : live.Online ? 'success' : 'warning'
+          "
+          >{{ serviceText }}</StatusBadge
+        >
+      </PageHeader>
+      <div
+        v-if="setup && page >= 2 && page <= 10"
+        class="wizard"
+        data-testid="setup-progress"
       >
-        <component :is="icons[n]" />{{ steps[n] }}
-      </button>
-    </nav>
-    <div class="stack">
-      <div class="row">
-        <h1>{{ steps[page] }}</h1>
-        <span class="spacer"></span
-        ><small v-if="page > 0 && page <= 10">{{ page }} / 10</small>
-      </div>
-      <div v-if="page > 0 && page <= 10" class="steps">
-        <span v-for="n in 10" :key="n" :class="{ done: n <= page }"></span>
+        <div class="row">
+          <strong>{{
+            t("初始化进度", "Setup progress", "初始化進度")
+          }}</strong><span class="spacer"></span
+          ><small
+            >{{ t("步骤", "Step", "步驟") }} {{ settings.Step }} / 10</small
+          >
+        </div>
+        <ol :aria-label="t('初始化进度', 'Setup progress', '初始化進度')">
+          <li
+            v-for="n in 9"
+            :key="n"
+            :class="{
+              done: n < settings.Step,
+              current: n + 1 === settings.Step,
+            }"
+            :title="steps[n + 1]"
+          />
+        </ol>
+        <p>
+          {{ t("当前配置步骤", "Saved setup step", "目前設定步驟") }}:
+          {{ steps[settings.Step] }}
+        </p>
       </div>
       <div
         v-if="failure || message || busy"
         class="notice"
         :role="failure ? 'alert' : 'status'"
       >
+        <component
+          :is="busy ? LoaderCircle : failure ? AlertCircle : CheckCircle2"
+          aria-hidden="true"
+        />
         {{
           busy
             ? t("处理中…", "Working…", "處理中…")
@@ -345,130 +496,222 @@ const label = (s: string) =>
               : message
         }}
       </div>
-      <fieldset :disabled="busy">
-        <section v-if="page === 0">
-          <div class="grid">
-            <article
-              v-for="[icon, name, value] in metrics"
-              :key="name"
-              class="metric"
-            >
-              <component :is="icon" /><small>{{ name }}</small
-              ><strong>{{ value }}</strong>
-            </article>
-          </div>
-          <p v-for="b in live.Storage?.Targets || []" :key="b.Name">
-            {{ b.Name }} · {{ strategyLabel(b.Strategy) }} ·
-            {{
-              live.Storage?.Status?.[b.Name]?.Ready
-                ? "✓"
-                : live.Storage?.Status?.[b.Name]
-                  ? "×"
-                  : "—"
-            }}
-            · {{ bytes(live.Storage?.Status?.[b.Name]?.Free) }} /
-            {{ bytes(live.Storage?.Status?.[b.Name]?.Total) }}
-          </p>
-          <p v-for="j in active" :key="j.id">
-            {{ j.source.peer }} · {{ text(j.state) }} · {{ bytes(j.bytes) }} /
-            {{ bytes(j.total) }}
-          </p>
-          <h3>{{ t("最近错误", "Recent errors", "最近錯誤") }}</h3>
-          <p>{{ text(live.Error) || "—" }}</p>
-          <p v-for="j in tasks.filter((v) => v.error).slice(0, 5)" :key="j.id">
-            {{ j.source.peer }} · {{ text(j.error) }}
-          </p>
+      <fieldset :disabled="busy" :aria-busy="busy">
+        <Dashboard
+          v-if="page === 0"
+          :live="live"
+          :settings="settings"
+          :service-text="serviceText"
+          :steps="steps"
+          @navigate="navigate"
+        />
+        <section v-else-if="page === 11" class="panel">
+          <Queue :tasks="tasks" />
         </section>
-        <section v-else-if="page === 11"><Queue :tasks="tasks" /></section>
-        <section v-else>
-          <template v-if="page === 2"
-            ><label>WebAPI<input v-model.trim="settings.WebAPI" /></label
-            ><label>SOCKS5<input v-model.trim="settings.Socks" /></label
-            ><label
+        <section
+          v-else
+          class="panel"
+          :class="{ 'form-panel': page !== 8 && page !== 3 }"
+        >
+          <template v-if="page === 2">
+            <div class="form-header">
+              <h2>{{ t("连接参数", "Connection settings", "連線參數") }}</h2>
+              <p>
+                {{
+                  t(
+                    "仅通过指定代理访问 Telegram。",
+                    "Telegram access uses the configured proxy.",
+                    "僅透過指定代理存取 Telegram。",
+                  )
+                }}
+              </p>
+            </div>
+            <label>WebAPI<input v-model.trim="settings.WebAPI" /></label>
+            <label>SOCKS5<input v-model.trim="settings.Socks" /></label>
+            <label
               >Management Key<input
                 type="password"
                 autocomplete="off"
                 v-model="settings.Key"
-                :placeholder="view.HasKey ? configured : ''" /></label
-          ></template>
-          <template v-if="page === 3"
-            ><p>
-              v2rayN {{ live.Proxy?.Version }} · {{ live.Proxy?.Node || "—" }} ·
-              {{ live.Proxy?.Healthy ? "✓" : text("offline") }}
-            </p>
+                :placeholder="view.HasKey ? configured : ''"
+            /></label>
+          </template>
+          <template v-if="page === 3">
+            <article class="row">
+              <Globe aria-hidden="true" />
+              <div>
+                <h3>
+                  {{
+                    live.Proxy?.Node ||
+                    t(
+                      "未获取当前节点",
+                      "Current node unavailable",
+                      "未取得目前節點",
+                    )
+                  }}
+                </h3>
+                <small>v2rayN {{ live.Proxy?.Version || "—" }}</small>
+              </div>
+              <span class="spacer"></span
+              ><StatusBadge
+                :tone="
+                  live.Proxy?.Healthy
+                    ? 'success'
+                    : live.Proxy
+                      ? 'error'
+                      : 'neutral'
+                "
+                >{{
+                  live.Proxy?.Healthy
+                    ? t("健康", "Healthy", "健康")
+                    : live.Proxy
+                      ? text("offline")
+                      : "—"
+                }}</StatusBadge
+              >
+            </article>
             <div class="row">
               <button @click="run(() => proxy('test'))">
-                {{
+                <Activity aria-hidden="true" />{{
                   t("测试连接", "Test connection", "測試連線")
-                }}</button><button
-                class="tonal"
-                @click="run(() => proxy('nodes'))"
-              >
-                {{ t("加载节点", "Load nodes", "載入節點") }}
-              </button>
-            </div>
-            <form
-              class="row"
-              @submit.prevent="run(() => proxy('subscribe', subscription))"
-            >
-              <input
-                type="password"
-                autocomplete="off"
-                required
-                v-model="subscription"
-                placeholder="https://…"
-              /><button>
-                {{
-                  t(
-                    "导入或更新订阅",
-                    "Import or update subscription",
-                    "匯入或更新訂閱",
-                  )
+                }}</button
+              ><button class="tonal" @click="run(() => proxy('nodes'))">
+                <RefreshCw aria-hidden="true" />{{
+                  t("加载节点", "Load nodes", "載入節點")
                 }}
               </button>
+            </div>
+            <form @submit.prevent="run(() => proxy('subscribe', subscription))">
+              <label
+                >{{ t("订阅地址", "Subscription URL", "訂閱網址")
+                }}<input
+                  type="password"
+                  autocomplete="off"
+                  required
+                  v-model="subscription"
+                  placeholder="https://…"
+              /></label>
+              <div class="row">
+                <button class="tonal">
+                  {{
+                    t(
+                      "导入或更新订阅",
+                      "Import or update subscription",
+                      "匯入或更新訂閱",
+                    )
+                  }}
+                </button>
+              </div>
             </form>
-            <button
-              class="tonal"
-              v-for="node in nodes"
-              :key="node.ID"
-              @click="run(() => proxy('switch', node.ID))"
-            >
-              {{ node.Name || node.ID }}
-            </button></template
-          >
-          <template v-if="page === 4"
-            ><p>
-              {{ text(login.State) || "—" }} · {{ login.Account?.Username }}
-              {{ login.Account?.ID || "" }}
-            </p>
-            <p>
-              {{
+            <h2>
+              {{ steps[3] }} <small>({{ nodes.length }})</small>
+            </h2>
+            <EmptyState
+              v-if="!nodes.length"
+              :title="t('暂无节点', 'No nodes loaded', '暫無節點')"
+              :description="
+                t(
+                  '加载节点以选择连接。',
+                  'Load nodes to select a connection.',
+                  '載入節點以選擇連線。',
+                )
+              "
+            />
+            <div class="node-list">
+              <div
+                v-for="node in nodes"
+                :key="node.ID"
+                class="node-row"
+                :class="{
+                  selected:
+                    !!node.Name &&
+                    node.Name === live.Proxy?.Node &&
+                    nodes.filter((n) => n.Name === node.Name).length === 1,
+                }"
+              >
+                <Globe aria-hidden="true" />
+                <div>
+                  <strong>{{ node.Name || node.ID }}</strong><small
+                    v-if="node.Name && node.Name === live.Proxy?.Node"
+                    >{{
+                      t(
+                        "与当前节点名称相符",
+                        "Matches current node name",
+                        "與目前節點名稱相符",
+                      )
+                    }}</small
+                  >
+                </div>
+                <button
+                  class="tonal"
+                  :aria-label="node.Name || node.ID"
+                  @click="run(() => proxy('switch', node.ID))"
+                >
+                  {{ t("切换", "Select", "切換") }}
+                </button>
+              </div>
+            </div>
+          </template>
+          <template v-if="page === 4">
+            <article class="row">
+              <Smartphone aria-hidden="true" />
+              <div>
+                <h3>Telegram</h3>
+                <p>
+                  {{ login.Account?.Username || "—" }}
+                  {{ login.Account?.ID || "" }}
+                </p>
+              </div>
+              <span class="spacer"></span
+              ><StatusBadge :state="login.State">{{
+                text(login.State) || "—"
+              }}</StatusBadge>
+            </article>
+            <div class="notice">
+              <AlertCircle aria-hidden="true" />{{
                 t(
                   "登录或本地注销会停止服务。请在 Telegram 设备管理中撤销远端授权。",
                   "Sign-in or local sign-out stops services. Revoke remote access in Telegram Devices.",
                   "登入或本機登出會停止服務。請在 Telegram 裝置管理中撤銷遠端授權。",
                 )
               }}
-            </p>
-            <div class="row" v-if="!login.Pending">
+            </div>
+            <div v-if="!login.Pending" class="row">
               <button @click="run(() => telegram('code'))">
-                {{
+                <Smartphone aria-hidden="true" />{{
                   t("手机号登录", "Phone sign-in", "手機號碼登入")
-                }}</button><button
-                class="tonal"
-                @click="run(() => telegram('qr'))"
-              >
+                }}</button
+              ><button class="tonal" @click="run(() => telegram('qr'))">
                 {{ t("扫码登录", "QR sign-in", "掃碼登入") }}</button
-              ><button class="plain" @click="run(() => telegram('logout'))">
+              ><button class="danger" @click="run(() => telegram('logout'))">
                 {{ t("本地注销", "Sign out locally", "本機登出") }}
               </button>
             </div>
-            <template v-else
-              ><img
-                v-if="login.QR"
-                :src="'data:image/png;base64,' + login.QR"
-                alt="Telegram QR"
-              />
+            <template v-else>
+              <div v-if="login.QR" class="qr-panel">
+                <img
+                  :src="'data:image/png;base64,' + login.QR"
+                  alt="Telegram QR"
+                />
+                <h3>
+                  {{
+                    t(
+                      "使用 Telegram 扫描二维码",
+                      "Scan with Telegram",
+                      "使用 Telegram 掃描二維碼",
+                    )
+                  }}
+                </h3>
+                <p>
+                  {{
+                    t(
+                      "等待登录确认…",
+                      "Waiting for sign-in confirmation…",
+                      "等待登入確認…",
+                    )
+                  }}
+                </p>
+              </div>
               <form
                 v-if="login.Prompt"
                 @submit.prevent="run(() => telegram('input'))"
@@ -476,61 +719,103 @@ const label = (s: string) =>
                 <label
                   >{{ promptName
                   }}<input
-                    type="password"
+                    :type="login.Prompt === 'phone' ? 'tel' : 'password'"
                     autocomplete="off"
                     required
-                    v-model="answer" /></label
-                ><button>{{ text("confirm") }}</button>
+                    v-model="answer"
+                /></label>
+                <div class="row">
+                  <button>{{ text("confirm") }}</button>
+                </div>
               </form>
-              <button class="plain" @click="run(() => telegram('cancel'))">
-                {{ text("cancel") }}
-              </button></template
-            >
-            <p v-if="login.Failed" role="alert">
-              {{ text("telegram") }}
-            </p></template
-          >
-          <template v-if="page === 5"
-            ><label
+              <p v-if="!login.QR && !login.Prompt">
+                {{
+                  t(
+                    "等待 Telegram 响应…",
+                    "Waiting for Telegram…",
+                    "等待 Telegram 回應…",
+                  )
+                }}
+              </p>
+              <div class="row">
+                <button class="outlined" @click="run(() => telegram('cancel'))">
+                  {{ text("cancel") }}
+                </button>
+              </div>
+            </template>
+            <p v-if="login.Failed" role="alert">{{ text("telegram") }}</p>
+          </template>
+          <template v-if="page === 5">
+            <article class="row">
+              <Bot aria-hidden="true" /><strong>{{
+                live.Bot || "Telegram Bot"
+              }}</strong
+              ><span class="spacer"></span
+              ><StatusBadge :tone="live.Online ? 'success' : 'neutral'">{{
+                live.Online
+                  ? t("在线", "Online", "上線")
+                  : live.Online === false
+                    ? text("offline")
+                    : "—"
+              }}</StatusBadge>
+            </article>
+            <label
               >Bot Token<input
                 type="password"
                 autocomplete="off"
                 v-model="settings.Token"
-                :placeholder="view.HasToken ? configured : ''" /></label
-            ><button
-              class="tonal"
-              @click="
-                run(async () => {
-                  await save(5);
-                  const b = await api('bot');
-                  message = '@' + b.Username + ' · ' + b.ID;
-                })
-              "
-            >
-              {{ t("保存并检测身份", "Save & identify", "儲存並偵測身分") }}
-            </button></template
-          >
-          <template v-if="page === 6"
-            ><button class="tonal" @click="run(async () => detect())">
-              {{ t("检测主账号", "Detect account", "偵測主帳號") }}</button
-            ><label
-              >Owner ID<input
-                type="number"
-                v-model.number="settings.Owner" /></label
-            ><label
+                :placeholder="view.HasToken ? configured : ''"
+            /></label>
+            <div class="row">
+              <button
+                class="tonal"
+                @click="
+                  run(async () => {
+                    await save(5);
+                    const b = await api('bot');
+                    message = '@' + b.Username + ' · ' + b.ID;
+                  })
+                "
+              >
+                {{ t("保存并检测身份", "Save & identify", "儲存並偵測身分") }}
+              </button>
+            </div>
+          </template>
+          <template v-if="page === 6">
+            <div class="row">
+              <button class="tonal" @click="run(async () => detect())">
+                {{ t("检测主账号", "Detect account", "偵測主帳號") }}
+              </button>
+            </div>
+            <label
+              >Owner ID<input type="number" v-model.number="settings.Owner"
+            /></label>
+            <label
               >{{
                 t(
                   "授权 ID（包括主账号，逗号分隔）",
                   "Authorized IDs, including owner (comma separated)",
                   "授權 ID（含主帳號，以逗號分隔）",
                 )
-              }}<input v-model="users" /></label
-          ></template>
-          <template v-if="page === 7"
-            ><p>
-              {{ live.Files ?? "—" }} · {{ bytes(live.Bytes) }} /
-              {{ bytes(live.Free) }} {{ t("可用", "free") }}
-            </p>
+              }}<input v-model="users"
+            /></label>
+          </template>
+          <template v-if="page === 7">
+            <article>
+              <h3>{{ t("暂存使用情况", "Staging usage", "暫存使用情況") }}</h3>
+              <strong
+                >{{ bytes(live.Bytes) }} /
+                {{ bytes(settings.MaxBytes) }}</strong
+              ><ProgressBar
+                :value="live.Bytes"
+                :max="settings.MaxBytes"
+                :label="steps[7]"
+              />
+              <p>
+                {{ live.Files ?? "—" }} {{ t("个文件", "files", "個檔案") }} ·
+                {{ bytes(live.Free) }} {{ t("可用", "free", "可用") }}
+              </p>
+            </article>
             <label
               >{{ steps[7]
               }}<select v-model="settings.Stage">
@@ -543,73 +828,131 @@ const label = (s: string) =>
               <label
                 >{{ t("容量上限", "Capacity", "容量上限") }} (B)<input
                   type="number"
-                  v-model.number="settings.MaxBytes" /></label
-              ><label
+                  v-model.number="settings.MaxBytes"
+                /><small>{{ bytes(settings.MaxBytes) }}</small></label
+              >
+              <label
                 >{{ t("保留空间", "Reserved", "保留空間") }} (B)<input
                   type="number"
-                  v-model.number="settings.ReserveBytes" /></label
-              ><label
+                  v-model.number="settings.ReserveBytes"
+                /><small>{{ bytes(settings.ReserveBytes) }}</small></label
+              >
+              <label
                 >{{ t("线程", "Threads", "執行緒")
-                }}<input
-                  type="number"
-                  v-model.number="settings.Threads" /></label
-              ><label
+                }}<input type="number" v-model.number="settings.Threads"
+              /></label>
+              <label
                 >{{ t("并行数", "Parallelism", "並行數")
                 }}<input type="number" v-model.number="settings.Limit"
-              /></label></div
-          ></template>
-          <template v-if="page === 8"
-            ><label
+              /></label>
+            </div>
+          </template>
+          <template v-if="page === 8">
+            <label
               >{{ t("默认目标 ID", "Default target ID", "預設目標 ID")
               }}<input
                 v-model.trim="settings.Backend"
                 pattern="[A-Za-z0-9_-]{1,64}"
-                placeholder="media" /></label
-            ><Storage :live="live.Storage" :progress="live.ArchiveProgress"
-          /></template>
-          <template v-if="page === 9"
-            ><button
-              @click="
-                run(async () => {
-                  checks = await api('check');
-                })
-              "
-            >
-              <RefreshCw />{{ steps[9] }}
-            </button>
-            <p v-for="(ok, k) in checks" :key="k">
-              {{ ok ? "✓" : "×" }} {{ label(k) }}
-            </p></template
-          >
-          <template v-if="page === 10"
-            ><p>Telegram Bot · {{ live.Bot || "—" }}</p>
-            <button @click="run(toggle)">
-              {{
-                view.Enabled
-                  ? t("停止服务", "Stop services", "停止服務")
-                  : t(
-                      "启动 Bot 和下载调度器",
-                      "Start bot and scheduler",
-                      "啟動 Bot 與下載排程器",
+                placeholder="media"
+            /></label>
+            <Storage :live="live.Storage" :progress="live.ArchiveProgress" />
+          </template>
+          <template v-if="page === 9">
+            <div class="row">
+              <button
+                @click="
+                  run(async () => {
+                    checks = await api('check');
+                  })
+                "
+              >
+                <RefreshCw aria-hidden="true" />{{ steps[9] }}
+              </button>
+            </div>
+            <EmptyState
+              v-if="!Object.keys(checks).length"
+              :title="t('尚未执行检查', 'No checks run yet', '尚未執行檢查')"
+            />
+            <div class="data-list">
+              <div v-for="(ok, k) in checks" :key="k" class="data-row">
+                <strong>{{ label(k) }}</strong><StatusBadge
+                  :tone="ok ? 'success' : 'error'"
+                  >{{
+                    ok
+                      ? t("通过", "Passed", "通過")
+                      : t("未通过", "Failed", "未通過")
+                  }}</StatusBadge
+                >
+              </div>
+            </div>
+          </template>
+          <template v-if="page === 10">
+            <article class="row">
+              <Server aria-hidden="true" />
+              <div>
+                <h3>
+                  {{
+                    t(
+                      "Bot 与下载调度器",
+                      "Bot and download scheduler",
+                      "Bot 與下載排程器",
                     )
-              }}
-            </button></template
-          >
-          <div class="row" v-if="!login.Pending">
-            <button v-if="page < 10" @click="run(() => save(page + 1))">
-              {{
-                t("保存并继续", "Save & continue", "儲存並繼續")
-              }}</button><button
+                  }}
+                </h3>
+                <p>{{ live.Bot || "—" }}</p>
+              </div>
+              <span class="spacer"></span
+              ><StatusBadge :tone="view.Enabled ? 'running' : 'neutral'">{{
+                serviceText
+              }}</StatusBadge>
+            </article>
+            <div class="row">
+              <button :class="{ danger: view.Enabled }" @click="run(toggle)">
+                {{
+                  view.Enabled
+                    ? t("停止服务", "Stop services", "停止服務")
+                    : t(
+                        "启动 Bot 和下载调度器",
+                        "Start bot and scheduler",
+                        "啟動 Bot 與下載排程器",
+                      )
+                }}
+              </button>
+            </div>
+          </template>
+          <div v-if="!login.Pending" class="row form-actions">
+            <button
+              v-if="setup && page < 10"
+              @click="run(() => save(page + 1))"
+            >
+              {{ t("保存并继续", "Save & continue", "儲存並繼續") }}
+            </button>
+            <button
               v-if="[2, 5, 6, 7, 8].includes(page)"
-              class="tonal"
+              :class="setup ? 'tonal' : ''"
               @click="run(() => save())"
             >
-              {{ t("保存", "Save", "儲存") }}</button
-            ><span class="spacer"></span><small>v{{ settings.Revision }}</small
-            ><button
+              {{ t("保存", "Save", "儲存") }}
+            </button>
+            <span class="spacer"></span><small>v{{ settings.Revision }}</small>
+            <button
               v-if="view.CanRollback"
-              class="plain"
-              @click="run(() => save(page, true))"
+              class="danger"
+              @click="
+                run(async () => {
+                  if (
+                    await confirmAction(
+                      t('回滚配置？', 'Roll back configuration?', '回復設定？'),
+                      t(
+                        '将恢复上一版本的配置。',
+                        'Restore the previous configuration revision.',
+                        '將恢復上一版本的設定。',
+                      ),
+                    )
+                  )
+                    await save(page, true);
+                })
+              "
             >
               {{ t("回滚配置", "Roll back", "回復設定") }}
             </button>
@@ -617,5 +960,11 @@ const label = (s: string) =>
         </section>
       </fieldset>
     </div>
-  </main>
+    <div v-else class="empty-state">
+      <LoaderCircle aria-hidden="true" />{{
+        t("正在加载配置…", "Loading configuration…", "正在載入設定…")
+      }}
+    </div>
+  </AppShell>
+  <ConfirmDialog />
 </template>

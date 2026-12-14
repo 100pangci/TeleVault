@@ -1,17 +1,47 @@
 <script setup lang="ts">
-import { ref, computed } from "vue";
-import { api, run, t, text, labels, bytes, type Task, message } from "./client";
+import { ref, computed, watch } from "vue";
+import {
+  api,
+  run,
+  t,
+  text,
+  labels,
+  bytes,
+  type Task,
+  message,
+  confirmAction,
+} from "./client";
+import {
+  ChevronDown,
+  RefreshCw,
+  Plus,
+  ChevronLeft,
+  ChevronRight,
+} from "lucide-vue-next";
+import StatusBadge from "./StatusBadge.vue";
+import ProgressBar from "./ProgressBar.vue";
+import EmptyState from "./EmptyState.vue";
 const props = defineProps<{ tasks: Task[] }>();
 const link = ref(""),
   filter = ref(""),
   page = ref(0),
-  rows = ref<Task[]>([]);
+  rows = ref<Task[]>([]),
+  loaded = ref(false);
+watch(
+  () => props.tasks,
+  (v) => {
+    if (!filter.value && !page.value) {
+      rows.value = v;
+      loaded.value = true;
+    }
+  },
+);
 const details = ref<Record<string, Task>>({});
 async function detail(id: string) {
   details.value[id] = await api("tasks/detail", { ID: id });
 }
 const shown = computed(() =>
-  filter.value || page.value ? rows.value : props.tasks,
+  loaded.value || filter.value || page.value ? rows.value : props.tasks,
 );
 const actions: Record<string, string[]> = {
   CONFIRM: ["confirm", "cancel"],
@@ -35,9 +65,23 @@ async function load(index: number) {
     Offset: index * 100,
   });
   page.value = index;
+  loaded.value = true;
 }
 async function act(op: string, id = "") {
-  if (op === "clean" && !confirm(text(op) + " · " + id + "?")) return;
+  if (
+    op === "clean" &&
+    !(await confirmAction(
+      text(op),
+      t(
+        "清理此任务的暂存文件？",
+        "Clean staged files for this task?",
+        "清除此任務的暫存檔案？",
+      ) +
+        " · " +
+        id,
+    ))
+  )
+    return;
   await api("tasks/" + op, { ID: id, Value: link.value });
   if (op === "submit") link.value = "";
   message.value = t("操作成功", "Done");
@@ -52,64 +96,126 @@ async function act(op: string, id = "") {
       v-model.trim="link"
       aria-label="Telegram URL"
       placeholder="https://t.me/channel/123"
-    /><button>{{ t("提交任务", "Add task", "提交任務") }}</button>
-  </form>
-  <div class="row">
-    <select aria-label="Filter" v-model="filter" @change="run(() => load(0))">
-      <option value="">{{ t("全部状态", "All states", "全部狀態") }}</option>
-      <option
-        v-for="s in Object.keys(labels()).filter((k) => k === k.toUpperCase())"
-        :key="s"
-        :value="s"
-      >
-        {{ text(s) }}
-      </option></select
-    ><button class="tonal" @click="run(() => load(page))">
-      {{ t("刷新", "Refresh", "重新整理") }}
+    />
+    <button>
+      <Plus aria-hidden="true" />{{ t("提交任务", "Add task", "提交任務") }}
     </button>
-  </div>
-  <p v-if="!shown?.length">{{ t("暂无任务", "No tasks yet", "暫無任務") }}</p>
-  <details
-    v-for="j in shown"
-    :key="j.id"
-    @toggle="
-      ($event.target as HTMLDetailsElement).open && run(() => detail(j.id))
-    "
-  >
-    <summary>
-      {{ j.source.peer }} / {{ j.source.first }} · {{ text(j.state) }} ·
-      {{ bytes(j.bytes) }} / {{ bytes(j.total) }} · {{ bytes(j.speed) }}/s
-    </summary>
-    <p>
-      {{ j.id }} · {{ j.backend }} · ID {{ j.user }} · {{ text("retry") }} ×
-      {{ j.attempts }}
-    </p>
-    <p v-if="j.error" role="alert">{{ text(j.error) }}</p>
-    <p v-for="f in details[j.id]?.files" :key="f.name">
-      {{ f.name }} · {{ bytes(f.size) }} ·
-      {{
-        f.cleaned
-          ? t("已清理", "Cleaned")
-          : f.archived
-            ? text("COMPLETED")
-            : text("STAGED")
-      }}
-    </p>
+  </form>
+  <div class="task-toolbar">
     <div class="row">
-      <button
-        v-for="op in options(j.state)"
-        :key="op"
-        class="tonal"
-        @click="run(() => act(op, j.id))"
-      >
-        {{ text(op) }}
+      <select aria-label="Filter" v-model="filter" @change="run(() => load(0))">
+        <option value="">{{ t("全部状态", "All states", "全部狀態") }}</option>
+        <option
+          v-for="s in Object.keys(labels()).filter(
+            (k) => k === k.toUpperCase(),
+          )"
+          :key="s"
+          :value="s"
+        >
+          {{ text(s) }}
+        </option>
+      </select>
+      <button class="tonal" @click="run(() => load(page))">
+        <RefreshCw aria-hidden="true" />{{ t("刷新", "Refresh", "重新整理") }}
       </button>
     </div>
-  </details>
+    <small
+      >{{ t("第", "Page", "第") }} {{ page + 1 }} · {{ shown?.length || 0 }}
+      {{ t("项任务", "tasks", "項任務") }}</small
+    >
+  </div>
+  <EmptyState
+    v-if="!shown?.length"
+    :title="t('暂无任务', 'No tasks yet', '暫無任務')"
+    :description="
+      t(
+        '提交链接或更改筛选条件。',
+        'Submit a link or change the filter.',
+        '提交連結或變更篩選條件。',
+      )
+    "
+  />
+  <div v-else class="task-table">
+    <div class="task-head" aria-hidden="true">
+      <span>{{ t("来源", "Source", "來源") }}</span
+      ><span>{{ t("状态", "Status", "狀態") }}</span
+      ><span>{{ t("进度 / 大小", "Progress / size", "進度 / 大小") }}</span
+      ><span class="task-rate">{{ t("速度", "Speed", "速度") }}</span
+      ><span></span>
+    </div>
+    <details
+      v-for="j in shown"
+      :key="j.id"
+      class="task-entry"
+      @toggle="
+        ($event.target as HTMLDetailsElement).open && run(() => detail(j.id))
+      "
+    >
+      <summary class="task-summary">
+        <div>
+          <strong>{{ j.source.peer }}</strong
+          ><small>#{{ j.source.first }} · {{ j.backend }}</small
+          ><small v-if="j.error" class="problem">{{ text(j.error) }}</small>
+        </div>
+        <StatusBadge :state="j.state">{{ text(j.state) }}</StatusBadge>
+        <div class="task-progress">
+          <small>{{ bytes(j.bytes) }} / {{ bytes(j.total) }}</small
+          ><ProgressBar
+            :value="j.bytes"
+            :max="j.total"
+            :label="t('下载进度', 'Download progress', '下載進度')"
+          />
+        </div>
+        <span class="task-rate">{{ bytes(j.speed) }}/s</span>
+        <ChevronDown class="task-chevron" aria-hidden="true" />
+      </summary>
+      <div class="task-detail">
+        <small
+          >{{ j.id }} · ID {{ j.user }} · {{ text("retry") }} ×
+          {{ j.attempts }}</small
+        >
+        <p v-if="j.error" role="alert">{{ text(j.error) }}</p>
+        <div v-for="f in details[j.id]?.files" :key="f.name" class="data-row">
+          <div>
+            <strong>{{ f.name }}</strong
+            ><small>{{ bytes(f.size) }}</small>
+          </div>
+          <StatusBadge :state="f.archived ? 'COMPLETED' : 'STAGED'">{{
+            f.cleaned
+              ? t("已清理", "Cleaned", "已清理")
+              : f.archived
+                ? text("COMPLETED")
+                : text("STAGED")
+          }}</StatusBadge>
+        </div>
+        <div class="row">
+          <button
+            v-for="op in options(j.state)"
+            :key="op"
+            :class="['cancel', 'clean'].includes(op) ? 'danger' : 'tonal'"
+            @click="run(() => act(op, j.id))"
+          >
+            {{ text(op) }}
+          </button>
+        </div>
+      </div>
+    </details>
+  </div>
   <div class="row">
-    <button v-if="page" @click="run(() => load(page - 1))">←</button
-    ><button v-if="shown?.length === 100" @click="run(() => load(page + 1))">
-      →
+    <button
+      class="outlined"
+      :disabled="page === 0"
+      @click="run(() => load(page - 1))"
+    >
+      <ChevronLeft aria-hidden="true" />{{ t("上一页", "Previous", "上一頁") }}
+    </button>
+    <span class="spacer"></span>
+    <button
+      class="outlined"
+      :disabled="shown?.length !== 100"
+      @click="run(() => load(page + 1))"
+    >
+      {{ t("下一页", "Next", "下一頁") }}<ChevronRight aria-hidden="true" />
     </button>
   </div>
 </template>

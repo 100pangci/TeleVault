@@ -45,7 +45,7 @@ export async function run(fn: () => Promise<unknown>) {
   }
 }
 export function bytes(n?: number) {
-  if (n == null) return "—";
+  if (typeof n !== "number" || !Number.isFinite(n) || n < 0) return "—";
   const i = Math.max(0, Math.min(4, Math.floor(Math.log2(n || 1) / 10)));
   return (
     (n / 1024 ** i).toFixed(i ? 1 : 0) +
@@ -163,6 +163,11 @@ export const labels = () =>
       "Too many attempts. Try again in a minute.",
       "嘗試過多，請稍後重試",
     ),
+    unsafe_capacity: t(
+      "容量必须为可精确表示的整数字节值",
+      "Capacity must be an exactly representable integer byte value",
+      "容量必須為可精確表示的整數位元組值",
+    ),
     invalid: t(
       "请检查输入值和范围",
       "Check the input and limits",
@@ -215,11 +220,11 @@ export const labels = () =>
     ),
     QUEUED: t("排队中", "Queued", "排隊中"),
     CONFIRM: t("待确认", "Awaiting confirmation", "待確認"),
-    RESOLVING: t("解析中", "Resolving"),
+    RESOLVING: t("解析中", "Resolving", "解析中"),
     DOWNLOADING: t("下载中", "Downloading", "下載中"),
     RETRY_WAIT: t("等待重试", "Retry pending", "等待重試"),
     FAILED: t("失败", "Failed", "失敗"),
-    CANCELLED: t("已取消", "Cancelled"),
+    CANCELLED: t("已取消", "Cancelled", "已取消"),
     WAITING_FOR_VOLUME: t("等待挂载", "Waiting for volume", "等待掛載"),
     STAGED: t("已暂存", "Staged", "已暫存"),
     ARCHIVING: t("归档中", "Archiving", "歸檔中"),
@@ -239,4 +244,64 @@ export const labels = () =>
     retry_limit: t("超出重试次数", "Retry limit exceeded", "超出重試次數"),
     forward: t("转发关联失败", "Forward mismatch", "轉發關聯失敗"),
   }) as Record<string, string>;
-export const text = (key: string) => labels()[key] || key;
+export const text = (key?: string) => (key ? labels()[key] || key : "");
+
+// Native modal dialogs keep focus and cancellation behavior consistent.
+export const confirmation = ref<{ title: string; description: string }>();
+let settleConfirmation: ((value: boolean) => void) | undefined;
+export function confirmAction(title: string, description: string) {
+  resolveConfirmation(false);
+  return new Promise<boolean>((resolve) => {
+    settleConfirmation = resolve;
+    confirmation.value = { title, description };
+  });
+}
+export function resolveConfirmation(value: boolean) {
+  settleConfirmation?.(value);
+  settleConfirmation = undefined;
+  confirmation.value = undefined;
+}
+
+// Sanitized management API read models. Credentials remain write-only.
+export interface ConfigView {
+  Settings: Settings;
+  HasKey: boolean;
+  HasToken: boolean;
+  Stages: string[];
+  CanRollback: boolean;
+  Enabled: boolean;
+}
+export interface ProxyNode {
+  ID: string;
+  Name: string;
+}
+export interface LoginView {
+  State?: string;
+  Account?: { ID: number; Username: string };
+  Pending?: boolean;
+  Prompt?: string;
+  QR?: string;
+  Failed?: boolean;
+}
+export interface Snapshot {
+  Login?: LoginView;
+  Tasks?: Task[];
+  Speed?: number;
+  Running?: number;
+  Waiting?: number;
+  Files?: number;
+  Bytes?: number;
+  Free?: number;
+  Bot?: string;
+  Online?: boolean;
+  Proxy?: { Version: string; Node: string; Healthy: boolean };
+  TDL?: string;
+  Error?: string;
+  Storage?: StorageView;
+  ArchiveProgress?: {
+    Target: string;
+    Name: string;
+    Size: number;
+    Copied: number;
+  };
+}

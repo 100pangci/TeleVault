@@ -59,6 +59,7 @@ The runtime image contains the built Vue bundle, not `node_modules`.
 | Component | Version | License | Use |
 | --- | --- | --- | --- |
 | Vue | 3.5.47 | MIT | Web interface runtime. |
+| Beer CSS | 5.0.3 | MIT | Local, selected CSS modules only; no font, JS loader, or dynamic color library is bundled. |
 | Lucide (`lucide-vue-next`) | 1.0.0 | ISC | Icons; the Lucide license also records MIT-licensed portions derived from Feather. |
 
 Vite collects the license texts of bundled dependencies in

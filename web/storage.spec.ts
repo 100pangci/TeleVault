@@ -5,6 +5,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { navigateUI, revealNav } from "./browser-ui";
 
 const exe = join(
   mkdtempSync(join(tmpdir(), "tv-storage-")),
@@ -12,8 +13,7 @@ const exe = join(
 );
 let app: ChildProcess | undefined, url: string;
 
-const nav = (p: Page, name: string) =>
-  p.locator("nav").getByRole("button", { name, exact: true }).click();
+const nav = navigateUI;
 
 test.beforeAll(() => {
   test.setTimeout(240000);
@@ -21,14 +21,20 @@ test.beforeAll(() => {
 });
 test.beforeEach(async ({ page }) => {
   app = spawn(exe, ["-test.run=^TestBrowserStorageServer$"], {
-    env: { ...process.env, TV_TEST_STORAGE: "1", TV_SETUP_TOKEN: "test-setup-token-01234567890123456789" },
+    env: {
+      ...process.env,
+      TV_TEST_STORAGE: "1",
+      TV_SETUP_TOKEN: "test-setup-token-01234567890123456789",
+    },
   });
   const lines = createInterface({ input: app.stdout! });
   url = (await lines[Symbol.asyncIterator]().next()).value as string;
   expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
   await page.goto(url);
   await page.getByLabel("Language").selectOption("en");
-  await page.getByLabel(/Setup token/).fill("test-setup-token-01234567890123456789");
+  await page
+    .getByLabel(/Setup token/)
+    .fill("test-setup-token-01234567890123456789");
   await page.getByLabel(/Admin password/).fill(randomUUID());
   await page.getByRole("button", { name: "Create administrator" }).click();
   await expect(page.locator("nav")).toBeVisible();
@@ -66,15 +72,31 @@ test("storage state, files and multilingual labels", async ({ page }) => {
       page.getByTestId("file").filter({ hasText: name }),
     ).toContainText(state);
 
+  await expect(
+    page.getByTestId("file").filter({ hasText: "long-file-".repeat(20) }),
+  ).toBeVisible();
+  await page.screenshot({
+    path: test.info().outputPath("storage-archive.png"),
+    fullPage: true,
+  });
+  await page
+    .locator("#storage-mounts")
+    .screenshot({ path: test.info().outputPath("storage-mounts.png") });
+  await page
+    .locator("#storage-requests")
+    .screenshot({ path: test.info().outputPath("storage-requests.png") });
+
   await page.setViewportSize({ width: 375, height: 760 });
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(375);
 
   await page.getByLabel("Language").selectOption("zh-CN");
+  await revealNav(page);
   await expect(
     page.getByRole("button", { name: "存储目标", exact: true }),
   ).toBeVisible();
+  await page.getByRole("button", { name: "Menu", exact: true }).click();
   await expect(
     page.getByTestId("status").filter({ hasText: "offline" }),
   ).toContainText("不可用");
@@ -82,9 +104,11 @@ test("storage state, files and multilingual labels", async ({ page }) => {
     page.getByTestId("file").filter({ hasText: "clip.mp4" }),
   ).toContainText("已暂存");
   await page.getByLabel("Language").selectOption("zh-TW");
+  await revealNav(page);
   await expect(
     page.getByRole("button", { name: "儲存目標", exact: true }),
   ).toBeVisible();
+  await page.getByRole("button", { name: "Menu", exact: true }).click();
 });
 
 test("targets validate paths and mount details before saving", async ({

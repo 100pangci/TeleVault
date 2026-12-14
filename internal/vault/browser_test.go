@@ -103,7 +103,7 @@ func TestBrowserStorageServer(t *testing.T) {
 		{Name: "offline", Path: "/archive/offline", Strategy: "mount_auto", Device: "8:3", FSType: "xfs"},
 	}
 	must(t, s.saveTargets(targets))
-	for _, item := range []struct{ name, target, state string }{{"clip.mp4", "media", "STAGED"}, {"photo.jpg", "media", "WAITING_FOR_VOLUME"}, {"album.zip", "bulk", "ARCHIVING"}, {"document.pdf", "bulk", "COMPLETED"}} {
+	for _, item := range []struct{ name, target, state string }{{"clip.mp4", "media", "STAGED"}, {"photo.jpg", "media", "WAITING_FOR_VOLUME"}, {"album.zip", "bulk", "ARCHIVING"}, {"document.pdf", "bulk", "COMPLETED"}, {strings.Repeat("long-file-", 20) + ".mkv", "bulk", "COMPLETED"}} {
 		j, e := s.q.add(9, item.target, Source{Peer: item.name}, false)
 		must(t, e)
 		_, e = s.q.Exec(`UPDATE jobs SET state=? WHERE id=?`, item.state, j.ID)
