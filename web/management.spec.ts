@@ -497,20 +497,34 @@ test("staging geometry, exact units, overlay loading and toast", async ({
       body.getAnimations().length === 0
     );
   });
-  const docRect = (control: typeof capacity) =>
-    control.evaluate((element) => {
-      const rect = element.getBoundingClientRect();
-      return {
-        x: rect.x + window.scrollX,
-        y: rect.y + window.scrollY,
-        width: rect.width,
-        height: rect.height,
-      };
-    });
-  const a = await docRect(capacity),
-    b = await docRect(reserve),
-    c = await docRect(threads),
-    d = await docRect(parallel);
+  // Measure all controls in one rendering snapshot relative to the form.
+  // Browser focus may scroll the viewport while a native select is changing;
+  // it must not be confused with a change to the form's actual layout.
+  const handles = await Promise.all(
+    [capacity, reserve, threads, parallel].map((control) =>
+      control.elementHandle(),
+    ),
+  );
+  const geometry = () =>
+    page.evaluate((elements) => {
+      const origin = document
+        .querySelector(".form-panel")!
+        .getBoundingClientRect();
+      // Blink layout units are 1/64 CSS px; remove floating point cancellation
+      // from subtracting the shared viewport translation (not visual movement).
+      const layoutUnit = (value: number) => Math.round(value * 64) / 64;
+      return elements.map((element) => {
+        const rect = element!.getBoundingClientRect();
+        return {
+          x: layoutUnit(rect.x - origin.x),
+          y: layoutUnit(rect.y - origin.y),
+          width: layoutUnit(rect.width),
+          height: layoutUnit(rect.height),
+        };
+      });
+    }, handles);
+  const original = await geometry();
+  const [a, b, c, d] = original;
   expect(a.y).toBe(b.y);
   expect(a.height).toBe(b.height);
   expect(c.y).toBe(d.y);
@@ -520,13 +534,10 @@ test("staging geometry, exact units, overlay loading and toast", async ({
   await expect(page.getByLabel("Capacity (GiB)", { exact: true })).toHaveValue(
     "50.000000000931322574615478515625",
   );
-  expect(await docRect(reserve)).toEqual(b);
-  expect(await docRect(threads)).toEqual(c);
+  expect(await geometry()).toEqual(original);
   await page.getByLabel("Capacity · Unit", { exact: true }).selectOption("B");
   await expect(capacity).toHaveValue("53687091201");
-  expect(await docRect(reserve)).toEqual(b);
-  expect(await docRect(threads)).toEqual(c);
-  expect(await docRect(parallel)).toEqual(d);
+  expect(await geometry()).toEqual(original);
   const saveButton = button(page, "Save");
   await saveButton.scrollIntoViewIfNeeded();
   const before = await saveButton.boundingBox();
