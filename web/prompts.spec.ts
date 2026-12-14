@@ -35,7 +35,25 @@ for (const mode of ["code", "qr"])
       await page.getByLabel(/Admin password/).fill(randomUUID());
       await page.locator(".access button").click();
       if (mode === "qr") {
-        await expect(page.getByAltText("Telegram QR")).toBeVisible();
+        const qr = page.getByAltText("Telegram QR");
+        await expect(qr).toBeVisible();
+        // A visible <img> can still be broken. Verify the actual embedded
+        // PNG decodes, then exercise the upstream token refresh through SSE.
+        const loaded = () =>
+          qr.evaluate(
+            (el: HTMLImageElement) =>
+              el.complete &&
+              el.naturalWidth === 328 &&
+              el.naturalHeight === 328,
+          );
+        await expect.poll(loaded).toBe(true);
+        const first = await qr.getAttribute("src");
+        await page.reload();
+        await expect(qr).toHaveAttribute("src", first!);
+        await expect.poll(loaded).toBe(true);
+        child.stdin.write("r");
+        await expect(qr).not.toHaveAttribute("src", first!);
+        await expect.poll(loaded).toBe(true);
         await page.screenshot({
           animations: "disabled",
           path: test.info().outputPath("telegram-qr.png"),

@@ -140,6 +140,33 @@ printf 'Login successfully! ID: 4242, Username: pty_user\r\n'
 	}
 }
 
+func TestLoginPTYTDLQRRefresh(t *testing.T) {
+	m, cfg := ptyTestManager(t, `
+printf 'Scan QR code with your Telegram app...\n'
+cat "$HOME/qr.txt"
+mkdir -p "$HOME/session"
+printf 'opaque test session' > "$HOME/session/test"
+printf 'Login successfully! ID: 4242, Username: pty_user\n'
+`)
+	if err := os.WriteFile(filepath.Join(cfg.Data, "qr.txt"), []byte(tdlQRFixture(t, 1)+tdlQRFixture(t, 2)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var codes []QRCode
+	acct, err := m.Login(context.Background(), LoginOptions{
+		Mode: LoginModeQR,
+		QR: func(_ context.Context, q QRCode) error {
+			codes = append(codes, q)
+			return nil
+		},
+	})
+	if err != nil || acct.ID != 4242 {
+		t.Fatalf("account = %+v, err = %v", acct, err)
+	}
+	if len(codes) != 2 || codes[0].Size != 41 || codes[1].Index != 1 || bytes.Equal(codes[0].PNG, codes[1].PNG) {
+		t.Fatal("expected two distinct QR frames from the real PTY")
+	}
+}
+
 func TestLoginPTYCancellation(t *testing.T) {
 	m, _ := ptyTestManager(t, `
 printf 'waiting\r\n'

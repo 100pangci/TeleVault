@@ -42,7 +42,9 @@
   --control: 44px;
   --icon-size: 20px;
   --bar-height: 72px;
-  --nav-width: 248px;
+  --nav-expanded-width: 248px;
+  --nav-width: var(--nav-expanded-width);
+  --dashboard-gap: var(--space-4);
   --elevate1: 0 1px 2px #17382a12;
   --elevate2: 0 12px 40px #17382a25;
   --scrim: #10251c80;
@@ -409,20 +411,6 @@ button.nav-item.selected {
 .shell-collapsed {
   --nav-width: 76px;
 }
-.shell-collapsed .sidebar-top {
-  padding: 0;
-  justify-content: center;
-}
-.shell-collapsed .sidebar-top .eyebrow,
-.shell-collapsed .nav-group-title,
-.shell-collapsed .nav-item span,
-.shell-collapsed .sidebar-footer {
-  display: none;
-}
-.shell-collapsed button.nav-item {
-  justify-content: center;
-  padding-inline: 8px;
-}
 .main-content {
   margin-left: var(--nav-width);
   padding: clamp(20px, 3vw, 48px);
@@ -539,11 +527,6 @@ button.nav-item.selected {
   color: var(--running);
   background: var(--running-container);
 }
-.metric-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--space-3);
-}
 .metric-card {
   background: var(--surface-container-lowest);
   gap: 5px;
@@ -583,12 +566,6 @@ button.nav-item.selected {
 }
 .featured .metric-label {
   color: var(--on-primary-container);
-}
-.dashboard-columns {
-  display: grid;
-  gap: var(--space-4);
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
-  align-items: start;
 }
 .dashboard-hero {
   display: flex;
@@ -894,17 +871,9 @@ button.nav-item.selected {
 .dialog-actions {
   justify-content: flex-end;
 }
-@media (max-width: 1150px) {
-  .metric-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .dashboard-columns {
-    grid-template-columns: 1fr;
-  }
-}
 @media (max-width: 950px) and (min-width: 761px) {
   :root {
-    --nav-width: 200px;
+    --nav-expanded-width: 200px;
   }
   .main-content {
     padding: 20px;
@@ -988,14 +957,6 @@ button.nav-item.selected {
   .sidebar-footer {
     display: none;
   }
-  .shell-collapsed .nav-group-title,
-  .shell-collapsed .nav-item span {
-    display: block;
-  }
-  .shell-collapsed button.nav-item {
-    justify-content: flex-start;
-    padding-inline: 14px;
-  }
   .drawer-scrim {
     display: block;
     position: fixed;
@@ -1072,9 +1033,6 @@ button.nav-item.selected {
 @media (max-width: 350px) {
   .main-content {
     padding-inline: 10px;
-  }
-  .metric-grid {
-    grid-template-columns: minmax(0, 1fr);
   }
   .form-actions > button {
     flex: 1 1 100%;
@@ -1356,19 +1314,10 @@ section.panel,
 .dashboard-hero p {
   color: var(--on-surface-variant);
 }
-.metric-grid {
-  grid-template-columns: minmax(0, 1.4fr) repeat(3, minmax(0, 1fr));
-  gap: 10px;
-}
 .metric-card {
   min-height: 124px;
   border: 0;
   background: var(--surface-container-low);
-}
-.usage-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
 }
 .usage-metric {
   display: grid;
@@ -1456,11 +1405,6 @@ section.panel,
   padding: 24px;
   color: var(--on-surface-variant);
 }
-@media (max-width: 1150px) {
-  .metric-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
 @media (max-width: 760px) {
   .main-content {
     margin-left: 0;
@@ -1503,15 +1447,7 @@ section.panel,
     grid-row: 1/4;
   }
 }
-@media (max-width: 420px) {
-  .usage-grid {
-    grid-template-columns: 1fr;
-  }
-}
 @media (max-width: 350px) {
-  .metric-grid {
-    grid-template-columns: 1fr;
-  }
   .log-filters {
     grid-template-columns: 1fr;
   }
@@ -1631,12 +1567,6 @@ button[data-pending]:not(.node-tile)::after {
 }
 
 /* About is a management information page, independent of the setup cursor. */
-.about-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: var(--space-4);
-  align-items: start;
-}
 .about-mark {
   display: grid;
   place-items: center;
@@ -1710,11 +1640,158 @@ button[data-pending]:not(.node-tile)::after {
 .about-details a {
   color: var(--primary);
 }
-.about-licenses {
-  grid-column: 1/-1;
+/* The dashboard rows use the same twelve tracks and gutters. Equal
+   six-track pairs share a centerline with the four three-track metrics. */
+.dashboard,
+.usage-section,
+.metric-grid,
+.usage-grid,
+.dashboard-columns,
+.about-grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: var(--dashboard-gap);
+  align-items: stretch;
+}
+.dashboard > *,
+.usage-section > * {
+  grid-column: 1 / -1;
+}
+@supports (grid-template-columns: subgrid) {
+  .dashboard > .metric-grid,
+  .dashboard > .usage-section,
+  .usage-section > .usage-grid,
+  .dashboard > .dashboard-columns {
+    grid-template-columns: subgrid;
+  }
+}
+.metric-grid > .metric-card {
+  grid-column: span 3;
+}
+.usage-grid > .usage-metric,
+.dashboard-columns > .panel,
+.about-grid > .panel {
+  grid-column: span 6;
+  min-width: 0;
+}
+.dashboard-columns > .dashboard-events,
+.about-grid > .about-licenses {
+  grid-column: 1 / -1;
+}
+@media (max-width: 1150px) {
+  .metric-grid > .metric-card {
+    grid-column: span 6;
+  }
+  .dashboard-columns > .panel {
+    grid-column: 1 / -1;
+  }
 }
 @media (max-width: 1000px) {
-  .about-grid {
+  .about-grid > .panel {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 420px) {
+  .usage-grid > .usage-metric {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 350px) {
+  .metric-grid > .metric-card {
+    grid-column: 1 / -1;
+  }
+}
+
+/* The rail animates its clipping boundary, never the text layout.
+   Hide labels before collapsing, reveal only after the full width is back.
+   All navigation rows and icons retain their geometry throughout. */
+@media (min-width: 761px) {
+  .app-shell {
+    --rail-label-duration: var(--motion-fast);
+    --rail-width-delay: 0ms;
+    --rail-label-delay: var(--motion-emphasis);
+  }
+  .shell-collapsed {
+    --rail-width-delay: var(--rail-label-duration);
+    --rail-label-delay: 0ms;
+  }
+  .sidebar {
+    overflow-x: hidden;
+    scrollbar-width: thin;
+    transition:
+      width var(--motion-emphasis) var(--ease-standard) var(--rail-width-delay),
+      background-color var(--motion-standard) var(--ease-standard);
+  }
+  .main-content {
+    transition: margin-left var(--motion-emphasis) var(--ease-standard)
+      var(--rail-width-delay);
+  }
+  .sidebar-top {
+    justify-content: flex-start;
+    padding-left: 0;
+    gap: 0;
+  }
+  .sidebar-top .icon-button {
+    min-width: var(--control);
+  }
+  .sidebar-top .eyebrow,
+  .nav-group-title,
+  .nav-item > span,
+  .sidebar-footer-label {
+    display: block;
+    white-space: nowrap;
+    overflow: hidden;
+    overflow-wrap: normal;
+    text-overflow: ellipsis;
+    opacity: 1;
+    transition: opacity var(--rail-label-duration) var(--ease-standard)
+      var(--rail-label-delay);
+  }
+  .sidebar-top .eyebrow,
+  .nav-item > span {
+    flex: 0 0 calc(var(--nav-expanded-width) - 80px);
+    min-width: calc(var(--nav-expanded-width) - 80px);
+  }
+  .nav-group-title {
+    width: calc(var(--nav-expanded-width) - 2 * var(--space-3));
+  }
+  button.nav-item {
+    justify-content: flex-start;
+    flex-wrap: nowrap;
+    padding-inline: 12px;
+    overflow: hidden;
+  }
+  .sidebar-footer {
+    flex-wrap: nowrap;
+    min-height: 34px;
+    padding-inline: 12px;
+    overflow: hidden;
+  }
+  .sidebar-footer-label {
+    flex: none;
+  }
+  .sidebar-footer .status-dot {
+    flex: none;
+  }
+  .shell-collapsed .sidebar-top .eyebrow,
+  .shell-collapsed .nav-group-title,
+  .shell-collapsed .nav-item > span,
+  .shell-collapsed .sidebar-footer-label {
+    opacity: 0;
+  }
+  .sidebar-top .eyebrow,
+  .nav-group,
+  .sidebar-footer {
+    min-width: 0;
+  }
+  .nav-group {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-shell,
+  .shell-collapsed {
+    --rail-width-delay: 0ms;
+    --rail-label-delay: 0ms;
   }
 }

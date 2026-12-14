@@ -31,12 +31,21 @@ func TestBrowserPromptServer(t *testing.T) {
 	defer m.shutdown()
 	manager := m.loginFlow.manager
 	manager.checkVersion = nil
+	refreshQR := make(chan struct{}, 1)
+	qrFrames := []string{tdlQRFixture(t, 1), tdlQRFixture(t, 2)}
 	manager.start = func(ctx context.Context, cfg Config, mode LoginMode) (loginProcess, error) {
 		return newTestLoginProcess(ctx, func(p *testLoginProcess) error {
 			if mode == LoginModeQR {
-				white := strings.Repeat(" ", 29) + "\n"
-				if err := p.emit(white + strings.Repeat(strings.Repeat("█", 29)+"\n", 13) + white + "\x1b[15A"); err != nil {
+				if err := p.emit("Scan QR code with your Telegram app...\r\n" + qrFrames[0]); err != nil {
 					return err
+				}
+				select {
+				case <-ctx.Done():
+					return nil
+				case <-refreshQR:
+					if err := p.emit(qrFrames[1]); err != nil {
+						return err
+					}
 				}
 				<-ctx.Done()
 				return nil
@@ -69,9 +78,19 @@ func TestBrowserPromptServer(t *testing.T) {
 	fmt.Println(server.URL)
 	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		var end [1]byte
-		_, _ = os.Stdin.Read(end[:])
-		close(done)
+		for {
+			if _, err := os.Stdin.Read(end[:]); err != nil {
+				return
+			}
+			if end[0] == 'r' {
+				select {
+				case refreshQR <- struct{}{}:
+				default:
+				}
+			}
+		}
 	}()
 	defer server.CloseClientConnections()
 	// Close the fixture when its Playwright parent closes stdin.

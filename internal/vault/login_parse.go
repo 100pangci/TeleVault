@@ -189,6 +189,12 @@ func (p *loginParser) boundary() {
 
 func (p *loginParser) lineText(line string) {
 	if p.isQRLine(line) {
+		// A terminal row is not a frame. Keep the candidate bounded even
+		// if the child produces a long run of non-QR block characters.
+		if len(p.qrLines) >= (maxQRWidth+1)/2 ||
+			(len(p.qrLines) > 0 && utf8.RuneCountInString(p.qrLines[0]) != utf8.RuneCountInString(line)) {
+			p.flushQR()
+		}
 		p.qrLines = append(p.qrLines, line)
 		return
 	}
@@ -226,19 +232,19 @@ func (p *loginParser) flushQR() {
 			return
 		}
 	}
-	if strings.TrimSpace(lines[0]) != "" || strings.TrimSpace(lines[len(lines)-1]) != "" || !qrHasDark(lines) {
-		return
-	}
 	key := strings.Join(lines, "\n")
 	if key == p.lastQR {
 		return
 	}
-	p.lastQR = key
 	png, err := renderQR(lines)
 	if err != nil {
+		if errors.Is(err, errInvalidQR) {
+			return // unrelated/incomplete terminal output is not a QR frame
+		}
 		p.fail(err)
 		return
 	}
+	p.lastQR = key
 	code := QRCode{PNG: png, Size: width, Index: p.qrIndex}
 	p.qrIndex++
 	if err := p.qr(code); err != nil {
@@ -248,15 +254,6 @@ func (p *loginParser) flushQR() {
 			p.fail(ErrQRFailed)
 		}
 	}
-}
-
-func qrHasDark(lines []string) bool {
-	for _, line := range lines {
-		if strings.ContainsAny(line, "█▄▀") {
-			return true
-		}
-	}
-	return false
 }
 
 func (p *loginParser) scan() {

@@ -13,8 +13,12 @@ service, or additional UI framework is needed.
 
 - The shell uses responsive navigation, a collapsible rail and a mobile drawer.
   Page headers, semantic surfaces, spacing and typography share design tokens.
+  Sidebar labels keep their single-line intrinsic geometry while width animates;
+  the main content moves with the rail.
 - The dashboard separates current activity, lifetime file totals, storage,
-  connections and recent events. It does not invent network traffic or history.
+  connections and recent events. Shared grid tracks and gutters align the
+  dashboard cards; paired cards stretch to equal height. It does not invent
+  network traffic or history.
 - Download rows retain filters, paging and expanded details during refresh.
   Storage separates targets, mount identity, approvals, progress and records.
 - Proxy cards preserve alignment and report subscription state; Telegram sign-in
@@ -31,8 +35,8 @@ service, or additional UI framework is needed.
   Filters, bounded cursor pagination, live follow, pause, copy and JSONL export
   use the safe event catalog.
 - About shows the linked application version, source revision, platform and Go
-  runtime, with copyable build information, project links and locally embedded
-  WebUI license notices. It is not a setup step.
+  runtime, with equal-height information cards, copyable build information,
+  project links and locally embedded WebUI license notices. It is not a setup step.
 
 ## Persistent observability
 
@@ -58,12 +62,12 @@ Measured using the same installed production build toolchain against main at
 
 | Artifact | Before | After |
 | --- | ---: | ---: |
-| JavaScript | 137,751 | 172,495 |
-| CSS | 24,551 | 34,738 |
+| JavaScript | 137,751 | 172,549 |
+| CSS | 24,551 | 36,127 |
 | HTML | 394 | 440 |
 | Initial theme script | 0 | 239 |
 | Bundled license notices | 7,718 | 7,718 |
-| **Embedded total** | **170,414** | **215,630** |
+| **Embedded total** | **170,414** | **217,073** |
 
 No additional runtime dependency, image or font assets are shipped.
 The screenshots are documentation, not embedded resources.
@@ -73,7 +77,8 @@ The screenshots are documentation, not embedded resources.
 These captures come from Playwright against built embedded Go services and
 their production-handler fixtures. Fixture accounts, nodes and storage data are
 synthetic; About captures the browser fixture's linked test version and revision,
-not a production release. The QR fixture emits a placeholder bitmap, not a live login token.
+not a production release. The QR fixture uses the actual pinned upstream
+terminal encoder output for synthetic tokens, not live login credentials.
 WebP conversions are lossless.
 
 | Screen | Capture |
@@ -116,8 +121,11 @@ The existing tests are retained. The responsive regression exercises all 13
 management pages at 5 viewport sizes × 3 languages × 2 explicit themes
 (390 page combinations), system theme changes, keyboard focus, contrast and
 strict CSP/off-origin checks. Geometry assertions compare real browser bounding
-boxes during staged saves, unit changes and toast display. Additional tests
-cover exact capacity conversions, historical usage, durable event storage,
+boxes during staged saves, unit changes and toast display, shared dashboard
+tracks and About card height. Sidebar tests sample every render frame during
+collapse and expansion in all three languages. QR tests compare all modules
+against upstream bitmaps, verify image decoding, rotation and page reload.
+Additional tests cover exact capacity conversions, historical usage, durable event storage,
 rotation, filtering, security, and log export. The browser test server embeds
 the built Vite assets in the actual Go application.
 

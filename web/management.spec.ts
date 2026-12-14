@@ -687,3 +687,201 @@ test("about shows linked build metadata and local license notices", async ({
     fullPage: true,
   });
 });
+
+test("dashboard and about use aligned equal-height grid tracks", async ({
+  page,
+}) => {
+  for (const width of [1920, 1280]) {
+    await page.setViewportSize({ width, height: 1080 });
+    for (const language of ["en", "zh-CN", "zh-TW"]) {
+      await page.getByLabel("Language").selectOption(language);
+      // The first and last navigation entries are Overview and About.
+      const names = await page
+        .locator("nav .nav-item")
+        .evaluateAll((items) =>
+          items.map((item) => item.getAttribute("aria-label")!),
+        );
+      await nav(page, names[0]);
+      const dashboard = page.locator(".dashboard:visible");
+      await expect(dashboard.locator(".metric-card")).toHaveCount(4);
+      // Wait until the active page's intentional enter transition finishes.
+      await page.waitForFunction(() => {
+        const body = document.querySelector(".page-body[data-page='0']");
+        return (
+          body &&
+          !body.classList.contains("page-enter-active") &&
+          getComputedStyle(body).transform === "none"
+        );
+      });
+      const rects = await dashboard.evaluate((el) => {
+        const boxes = (selector: string) =>
+          Array.from(el.querySelectorAll(selector), (item) => {
+            const r = item.getBoundingClientRect();
+            return {
+              left: r.left,
+              right: r.right,
+              top: r.top,
+              bottom: r.bottom,
+              width: r.width,
+            };
+          });
+        return {
+          metrics: boxes(".metric-grid > .metric-card"),
+          usage: boxes(".usage-grid > .usage-metric"),
+          panels: boxes(".dashboard-columns > .panel"),
+        };
+      });
+      const { metrics, usage, panels } = rects;
+      const eq = (a: number, b: number) =>
+        expect(Math.abs(a - b)).toBeLessThan(0.1);
+      const gap = metrics[1].left - metrics[0].right;
+      for (let i = 0; i < metrics.length; i++) {
+        eq(metrics[i].width, metrics[0].width);
+        eq(metrics[i].top, metrics[0].top);
+        eq(metrics[i].bottom, metrics[0].bottom);
+        if (i) eq(metrics[i].left - metrics[i - 1].right, gap);
+      }
+      for (const pair of [usage, panels.slice(0, 2), panels.slice(2, 4)]) {
+        eq(pair[0].left, metrics[0].left);
+        eq(pair[0].right, metrics[1].right);
+        eq(pair[1].left, metrics[2].left);
+        eq(pair[1].right, metrics[3].right);
+        eq(pair[1].left - pair[0].right, gap);
+        eq(pair[0].top, pair[1].top);
+        eq(pair[0].bottom, pair[1].bottom);
+      }
+      eq(panels[2].top - panels[0].bottom, gap);
+      eq(panels[4].top - panels[2].bottom, gap);
+      if (width === 1920 && language === "zh-CN")
+        await page.screenshot({
+          path: test.info().outputPath("overview-aligned.png"),
+          animations: "disabled",
+          fullPage: true,
+        });
+
+      await nav(page, names.at(-1)!);
+      const about = page.locator(".about-grid:visible");
+      await expect(about.locator(".panel")).toHaveCount(3);
+      await page.waitForFunction(() => {
+        const body = document.querySelector(".page-body[data-page='13']");
+        return (
+          body &&
+          !body.classList.contains("page-enter-active") &&
+          getComputedStyle(body).transform === "none"
+        );
+      });
+      const cards = await about.locator(".panel").evaluateAll((items) =>
+        items.map((item) => {
+          const r = item.getBoundingClientRect();
+          return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+        }),
+      );
+      eq(cards[0].top, cards[1].top);
+      eq(cards[0].bottom, cards[1].bottom);
+      eq(cards[1].left - cards[0].right, gap);
+      eq(cards[2].top - cards[0].bottom, gap);
+      eq(cards[2].left, cards[0].left);
+      eq(cards[2].right, cards[1].right);
+      if (width === 1920 && language === "zh-CN")
+        await page.screenshot({
+          path: test.info().outputPath("about-aligned.png"),
+          animations: "disabled",
+          fullPage: true,
+        });
+    }
+  }
+});
+
+test("sidebar width motion never wraps labels or moves navigation icons", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 1080 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  for (const language of ["en", "zh-CN", "zh-TW"]) {
+    await page.getByLabel("Language").selectOption(language);
+    // Measure real render frames, including intermediate widths; do not force
+    // CSS animations to finish or replace them with a synthetic transition.
+    const transition = async () =>
+      page.evaluate(async () => {
+        const rail = document.querySelector<HTMLElement>(".sidebar")!;
+        const main = document.querySelector<HTMLElement>(".main-content")!;
+        const toggle = rail.querySelector<HTMLButtonElement>(
+          ".sidebar-top button",
+        )!;
+        const labels = Array.from(
+          rail.querySelectorAll<HTMLElement>(
+            ".sidebar-top .eyebrow, .nav-item > span, .nav-group-title, .sidebar-footer-label",
+          ),
+        );
+        const icons = Array.from(rail.querySelectorAll(".nav-item > svg"));
+        const items = Array.from(rail.querySelectorAll(".nav-item"));
+        const block = (el: Element) => {
+          const r = el.getBoundingClientRect();
+          return { x: r.x, y: r.y, width: r.width, height: r.height };
+        };
+        const sample = () => ({
+          width: rail.getBoundingClientRect().width,
+          mainX: main.getBoundingClientRect().x,
+          icons: icons.map(block),
+          heights: items.map((item) => item.getBoundingClientRect().height),
+          scroll: rail.scrollTop,
+          labels: labels.map((label) => ({
+            height: label.getBoundingClientRect().height,
+            opacity: Number(getComputedStyle(label).opacity),
+            nowrap: getComputedStyle(label).whiteSpace === "nowrap",
+          })),
+        });
+        const frames = [sample()];
+        toggle.click();
+        const start = performance.now();
+        while (performance.now() - start < 550) {
+          await new Promise<void>((resolve) =>
+            requestAnimationFrame(() => resolve()),
+          );
+          frames.push(sample());
+        }
+        return frames;
+      });
+    for (const collapse of [true, false]) {
+      const frames = await transition();
+      const start = frames[0],
+        end = frames.at(-1)!;
+      const wide = Math.max(start.width, end.width);
+      const narrow = Math.min(start.width, end.width);
+      expect(wide - narrow).toBeGreaterThan(80);
+      expect(
+        frames.some(
+          (frame) => frame.width > narrow + 2 && frame.width < wide - 2,
+        ),
+      ).toBeTruthy();
+      for (const frame of frames) {
+        expect(Math.abs(frame.mainX - frame.width)).toBeLessThan(1);
+        expect(frame.icons).toEqual(start.icons);
+        expect(frame.heights).toEqual(start.heights);
+        expect(frame.scroll).toEqual(start.scroll);
+        for (let i = 0; i < frame.labels.length; i++) {
+          const label = frame.labels[i];
+          expect(label.nowrap).toBe(true);
+          expect(label.height).toBe(start.labels[i].height);
+          if (frame.width < wide - 1) expect(label.opacity).toBeLessThan(0.01);
+        }
+      }
+      expect(
+        end.labels.every((label) =>
+          collapse ? label.opacity === 0 : label.opacity === 1,
+        ),
+      ).toBe(true);
+    }
+  }
+  // Resizing a collapsed desktop to mobile must restore real drawer labels.
+  await page.locator(".sidebar-top button").click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await revealNav(page);
+  await expect(page.locator(".nav-item > span").first()).toBeVisible();
+  expect(
+    await page
+      .locator(".nav-item > span")
+      .first()
+      .evaluate((el) => getComputedStyle(el).opacity),
+  ).toBe("1");
+});

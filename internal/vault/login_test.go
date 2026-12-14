@@ -3,6 +3,7 @@ package vault
 import (
 	"bytes"
 	"context"
+	"embed"
 	"errors"
 	"fmt"
 	"image/png"
@@ -322,6 +323,77 @@ func TestLoginParserQRAndTerminalQueries(t *testing.T) {
 	}
 	if terminalInput.String() != "\x1b[1;1R" {
 		t.Fatalf("DSR response = %q", terminalInput.String())
+	}
+}
+
+// Exact terminal/bitmap pairs generated using tdl v0.20.4's pinned
+// go-qrcode revision (da1b6568686e), Medium recovery, ToSmallString(false).
+// The payloads are deterministic fake tg://login URLs, not live tokens.
+//
+//go:embed testdata/tdl-qr-*.txt
+var tdlQRFixtures embed.FS
+
+func tdlQRFixture(t *testing.T, index int) string {
+	t.Helper()
+	raw, err := tdlQRFixtures.ReadFile(fmt.Sprintf("testdata/tdl-qr-%d.terminal.txt", index))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw) + strings.Repeat("\x1b[1A", bytes.Count(raw, []byte("\n")))
+}
+
+func TestLoginParserTDLQRBitmapAndRefresh(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	var got []QRCode
+	p := newLoginParser(ctx, LoginOptions{Mode: LoginModeQR, QR: func(_ context.Context, q QRCode) error {
+		got = append(got, q)
+		return nil
+	}}, "", &bytes.Buffer{}, cancel)
+	feed := func(s string) {
+		// Split UTF-8 block characters and ANSI control sequences at arbitrary
+		// PTY read boundaries.
+		for i := 0; i < len(s); i++ {
+			p.feed([]byte{s[i]})
+		}
+	}
+	feed("\x1b[34mScan QR code with your Telegram app...\x1b[0m\r\n")
+	first := tdlQRFixture(t, 1)
+	feed(strings.ReplaceAll(first, "\n", "\r\n"))
+	feed(first) // duplicate frame must not deliver another QR
+	feed(strings.Repeat(strings.Repeat("█", 41)+"\n", 21) + "\x1b[1A")
+	feed(tdlQRFixture(t, 2))
+	if len(got) != 2 || ctx.Err() != nil {
+		t.Fatalf("QR refresh callbacks = %d, login error = %v", len(got), context.Cause(ctx))
+	}
+	for i, code := range got {
+		raw, err := tdlQRFixtures.ReadFile(fmt.Sprintf("testdata/tdl-qr-%d.bitmap.txt", i+1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
+		width := len(rows)
+		img, err := png.Decode(bytes.NewReader(code.PNG))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if code.Index != i || code.Size != width || img.Bounds().Dx() != width*8 || img.Bounds().Dy() != width*8 {
+			t.Fatalf("unexpected QR dimensions/index: %d, %d, %v", code.Index, code.Size, img.Bounds())
+		}
+		// Assert each module against the original upstream bitmap, including
+		// the quiet zone and the odd final row. An inverted PNG cannot pass.
+		for y, row := range rows {
+			for x, want := range row {
+				r, g, b, a := img.At(x*8+4, y*8+4).RGBA()
+				expected := uint32(65535)
+				if want == '#' {
+					expected = 0
+				}
+				if r != expected || g != expected || b != expected || a != 65535 {
+					t.Fatalf("QR %d module (%d,%d) differs from upstream bitmap", i, x, y)
+				}
+			}
+		}
 	}
 }
 

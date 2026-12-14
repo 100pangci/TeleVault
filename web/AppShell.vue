@@ -51,7 +51,7 @@ function navigate(n: number) {
 <template>
   <div
     class="app-shell"
-    :class="{ 'shell-collapsed': collapsed }"
+    :class="{ 'shell-collapsed': collapsed && !mobile }"
     @keydown.esc="drawer && toggleDrawer()"
   >
     <header class="app-bar">
@@ -107,7 +107,6 @@ function navigate(n: number) {
         :aria-label="t('主导航', 'Main navigation', '主導覽')"
       >
         <div class="sidebar-top">
-          <span class="eyebrow">{{ t("控制台", "Console", "控制台") }}</span>
           <button
             v-if="!mobile"
             class="plain icon-button"
@@ -123,6 +122,7 @@ function navigate(n: number) {
               aria-hidden="true"
             />
           </button>
+          <span class="eyebrow">{{ t("控制台", "Console", "控制台") }}</span>
         </div>
         <div v-for="group in groups" :key="group.name" class="nav-group">
           <div class="nav-group-title">{{ group.name }}</div>
@@ -143,7 +143,9 @@ function navigate(n: number) {
         </div>
         <div class="sidebar-footer">
           <span class="status-dot"></span
-          >{{ t("自托管控制台", "Self-hosted console", "自架控制台") }}
+          ><span class="sidebar-footer-label">{{
+            t("自托管控制台", "Self-hosted console", "自架控制台")
+          }}</span>
         </div>
       </nav>
       <main class="main-content" :inert="drawer || undefined"><slot /></main>
