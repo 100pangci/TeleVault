@@ -39,7 +39,9 @@ jobs:
         working-directory: web
         run: npm test
       - run: go mod verify && go vet ./...
-      - run: test -z "$(gofmt -l cmd internal web)"
+      - run: |
+          gofmt -d cmd internal web
+          test -z "$(gofmt -l cmd internal web)"
       - run: bash scripts/fetch-tdl.sh "$RUNNER_TEMP/tdl"
       - run: TDL_TEST_BINARY="$RUNNER_TEMP/tdl/tdl" go test -race -count=1 -timeout 8m ./...
       - name: Run the real mount and Bot confirmation test

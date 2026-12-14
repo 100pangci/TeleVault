@@ -42,7 +42,23 @@ func TestAdminBoundary(t *testing.T) {
 	}
 	post("config", input{}, 401)
 	pass := rand.Text()
-	w := post("login", map[string]any{"Create": true, "Password": pass}, 200)
+	post("login", map[string]any{"Create": true, "Password": pass}, 403)
+	token := m.auth.setupToken
+	restart := &management{base: m.base}
+	must(t, restart.initAuth())
+	if restart.auth.setupToken != token {
+		t.Fatal("setup token changed on restart")
+	}
+	w := post("login", map[string]any{"Create": true, "Password": pass, "SetupToken": token}, 200)
+	if _, err := os.Stat(filepath.Join(m.base.Data, "setup-token")); !os.IsNotExist(err) {
+		t.Fatal("setup token not removed")
+	}
+	post("login", map[string]any{"Create": true, "Password": pass, "SetupToken": token}, 403)
+	upgraded := &management{base: m.base}
+	must(t, upgraded.initAuth())
+	if upgraded.auth.Salt == "" || upgraded.auth.setupToken != "" {
+		t.Fatal("admin not preserved")
+	}
 	cookie = w.Result().Cookies()[0]
 	if !cookie.HttpOnly || !cookie.Secure || cookie.SameSite != http.SameSiteStrictMode {
 		t.Fatal("unsafe session")
@@ -76,8 +92,31 @@ func TestAdminBoundary(t *testing.T) {
 	}
 	post("logout", input{}, 200)
 	post("config", input{}, 401)
+	m.auth.failures = 0
 	for range 6 {
 		post("login", map[string]string{"Password": "bad"}, 403)
 	}
 	post("login", map[string]string{"Password": pass}, 429)
+}
+
+func TestTrustedHost(t *testing.T) {
+	for _, tc := range []struct {
+		host, allowed string
+		want          bool
+	}{
+		{"localhost:8086", "", true},
+		{"192.168.1.23:8086", "", true},
+		{"[2001:db8::1]:8086", "", true},
+		{"nas.local:8086", "nas.local", true},
+		{"example.com:443", "example.com:443", true},
+		{"example.com:444", "example.com:443", false},
+		{"evil.example:8086", "", false},
+		{"user@localhost:8086", "", false},
+		{"localhost:99999", "", false},
+		{"localhost:abc", "", false},
+	} {
+		if got := trustedHost(tc.host, tc.allowed); got != tc.want {
+			t.Errorf("trustedHost(%q, %q) = %v", tc.host, tc.allowed, got)
+		}
+	}
 }

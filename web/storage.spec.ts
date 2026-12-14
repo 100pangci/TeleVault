@@ -21,14 +21,15 @@ test.beforeAll(() => {
 });
 test.beforeEach(async ({ page }) => {
   app = spawn(exe, ["-test.run=^TestBrowserStorageServer$"], {
-    env: { ...process.env, TV_TEST_STORAGE: "1" },
+    env: { ...process.env, TV_TEST_STORAGE: "1", TV_SETUP_TOKEN: "test-setup-token-01234567890123456789" },
   });
   const lines = createInterface({ input: app.stdout! });
   url = (await lines[Symbol.asyncIterator]().next()).value as string;
   expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
   await page.goto(url);
   await page.getByLabel("Language").selectOption("en");
-  await page.locator(".access input").fill(randomUUID());
+  await page.getByLabel(/Setup token/).fill("test-setup-token-01234567890123456789");
+  await page.getByLabel(/Admin password/).fill(randomUUID());
   await page.getByRole("button", { name: "Create administrator" }).click();
   await expect(page.locator("nav")).toBeVisible();
   const response = page.waitForResponse((r) =>

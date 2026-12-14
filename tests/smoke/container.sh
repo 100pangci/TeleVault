@@ -99,8 +99,9 @@ grep -q 'modernc.org/sqlite' "$tmp/MODULES.txt" || fail "Go license inventory is
 
 # 6. First-run setup writes /data and a direct /archive target must be ready.
 origin="http://127.0.0.1:$port"
+"$engine" cp "$name:/data/setup-token" "$tmp/setup-token"
 curl -fsS -c "$tmp/cookies" -H 'Content-Type: application/json' -H "Origin: $origin" \
-    -d '{"Create":true,"Password":"Smoke-Test-Password-2026"}' \
+    -d "$(jq -n --rawfile token "$tmp/setup-token" '{Create:true, Password:"Smoke-Test-Password-2026", SetupToken:$token}')" \
     "$origin/api/login" >"$tmp/login.json"
 csrf=$(jq -er '.CSRF | select(length > 0)' "$tmp/login.json")
 curl -fsS -b "$tmp/cookies" -H 'Content-Type: application/json' -H "Origin: $origin" -H "X-CSRF: $csrf" \

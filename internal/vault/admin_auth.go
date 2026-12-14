@@ -8,9 +8,14 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"televault/web"
 	"time"
@@ -28,9 +33,10 @@ type session struct {
 type auth struct {
 	sync.Mutex
 	credentials
-	sessions map[string]session
-	failures int
-	reset    time.Time
+	sessions   map[string]session
+	failures   int
+	reset      time.Time
+	setupToken string
 }
 
 func atomicJSON(path string, value any) error {
@@ -93,8 +99,9 @@ func (a *auth) current(r *http.Request) (string, session) {
 }
 func (m *management) login(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Password string
-		Create   bool
+		Password   string
+		Create     bool
+		SetupToken string
 	}
 	if !decode(w, r, &in) {
 		return
@@ -116,6 +123,10 @@ func (m *management) login(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "credentials", 403)
 		return
 	}
+	if in.Create && (a.setupToken == "" || subtle.ConstantTimeCompare([]byte(in.SetupToken), []byte(a.setupToken)) != 1) {
+		http.Error(w, "credentials", 403)
+		return
+	}
 	salt := a.Salt
 	if in.Create {
 		salt = rand.Text()
@@ -132,6 +143,11 @@ func (m *management) login(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		a.credentials = next
+		a.setupToken = ""
+		// admin.json is authoritative even if removal fails or the process crashes.
+		if err := os.Remove(filepath.Join(m.base.Data, "setup-token")); err != nil && !errors.Is(err, os.ErrNotExist) {
+			slog.Warn("could not remove consumed setup token file")
+		}
 	} else if subtle.ConstantTimeCompare(hash, a.Hash) != 1 {
 		http.Error(w, "credentials", 403)
 		return
@@ -192,11 +208,7 @@ func (m *management) handler() http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
-		host := r.Host
-		u := *r.URL
-		u.Host = host
-		name := u.Hostname()
-		if host == "" || (name != "127.0.0.1" && name != "localhost" && name != "::1" && host != os.Getenv("TV_HOST")) || (r.Method == "POST" && r.Header.Get("Content-Type") != "application/json") {
+		if !trustedHost(r.Host, os.Getenv("TV_HOST")) || (r.Method == "POST" && r.Header.Get("Content-Type") != "application/json") {
 			http.Error(w, "origin", 403)
 			return
 		}
@@ -207,10 +219,99 @@ func (m *management) initAuth() error {
 	m.auth.sessions = make(map[string]session)
 	e := readJSON(filepath.Join(m.base.Data, "admin.json"), &m.auth.credentials)
 	if errors.Is(e, os.ErrNotExist) {
-		return nil
+		return m.initSetupToken()
 	}
 	if e != nil || len(m.auth.Hash) != 32 || m.auth.Salt == "" {
 		return errors.New("invalid admin database")
 	}
 	return nil
+}
+
+// initSetupToken persists the token before exposing the setup endpoint. Existing
+// state wins over environment changes, so restarts cannot invalidate a token.
+func (m *management) initSetupToken() error {
+	path := filepath.Join(m.base.Data, "setup-token")
+	data, err := os.ReadFile(path)
+	if err == nil {
+		if len(data) < 32 || len(data) > 4096 {
+			return errors.New("invalid setup token file")
+		}
+		m.auth.setupToken = string(data)
+		return nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	token := os.Getenv("TV_SETUP_TOKEN")
+	file := os.Getenv("TV_SETUP_TOKEN_FILE")
+	if token != "" && file != "" {
+		return errors.New("set only one setup token source")
+	}
+	if file != "" {
+		data, err = os.ReadFile(file)
+		if err != nil {
+			return err
+		}
+		token = strings.TrimSuffix(string(data), "\n")
+		token = strings.TrimSuffix(token, "\r")
+	}
+	generated := token == "" && file == ""
+	if generated {
+		token = rand.Text() + rand.Text()
+	}
+	if len(token) < 32 || len(token) > 4096 {
+		return errors.New("setup token must be 32 to 4096 bytes")
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(token)
+	if err == nil {
+		err = f.Sync()
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		_ = os.Remove(path)
+		return err
+	}
+	m.auth.setupToken = token
+	if generated {
+		slog.Info("Initial administrator setup token (keep secret)", "token", token)
+	}
+	return nil
+}
+
+// Hostnames must be explicitly trusted: accepting arbitrary DNS names lets an
+// attacker rebind their own domain to this server and bypass same-origin checks.
+// IP literals cannot be rebound and work with any published port.
+func trustedHost(host, allowed string) bool {
+	u, err := url.Parse("http://" + host)
+	if err != nil || u.Host != host || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.Hostname() == "" {
+		return false
+	}
+	if port := u.Port(); port != "" {
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 {
+			return false
+		}
+	} else if strings.HasSuffix(host, ":") {
+		return false
+	}
+	name := u.Hostname()
+	if strings.EqualFold(name, "localhost") {
+		return true
+	}
+	if ip, err := netip.ParseAddr(name); err == nil {
+		return ip.Zone() == ""
+	}
+	for _, entry := range strings.Split(allowed, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry != "" && (strings.EqualFold(host, entry) || strings.EqualFold(name, entry)) {
+			return true
+		}
+	}
+	return false
 }

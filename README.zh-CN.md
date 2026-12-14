@@ -11,7 +11,7 @@ TeleVault 是运行在 Linux 上的 Telegram 媒体归档服务。一个非 root
 - **独立部署**：启动 TeleVault 和独立的 v2rayN WebAPI 8.0.5 容器。只有代理容器有外网出口。
 - **已有代理**：只启动 TeleVault，把已有代理接入同一个内部网络。通过网页设置 WebAPI 和 SOCKS5，不要给 TeleVault 添加外网或 host 网络。
 
-把私有数据、暂存、归档父目录分别映射到 `/data`、`/staging`、`/archive`。Docker 用户先按[教程](docs/deployment.md#docker-ui-access--docker-网页入口)建立桥接隧道。打开 <http://127.0.0.1:8080>，立即创建管理员密码（12–256 个字符），配置代理与管理密钥，登录 Telegram，填写 Bot 令牌、所有者和白名单，设置暂存限制和归档目标，运行自检后启动。
+把私有数据、暂存、归档父目录分别映射到 `/data`、`/staging`、`/archive`。查看首次启动日志中的初始化令牌，打开 `http://NAS_IP:8086` 创建管理员密码（12–256 个字符），配置代理与管理密钥，登录 Telegram，填写 Bot 令牌、所有者和白名单，设置暂存限制和归档目标，运行自检后启动。
 
 ## 存储与升级
 
@@ -50,8 +50,8 @@ https://t.me/c/123456789/42/567
 
 ## 安全
 
-- 除非有 TLS 反向代理或其他容器需要，否则只发布 `127.0.0.1:8080`。不要发布管理接口或 SOCKS 端口。
-- 使用非本地主机名时，把 `TV_HOST` 设为浏览器发送的完整 Host（含端口）；也可在反向代理终止 TLS 并保留原始 Host。
+- 默认局域网端口为 8086；仅本机访问请设置 `TELEVAULT_BIND=127.0.0.1`。不要发布管理接口或 SOCKS 端口。
+- 使用域名时，把 `TELEVAULT_UI_HOST` 设置为可信域名（多个用逗号分隔）；反向代理须保留原始 Host，以防 DNS Rebinding。
 - 直接提供 HTTPS 时，以只读方式挂载证书和私钥，并同时设置 `TV_TLS_CERT`、`TV_TLS_KEY`；文件必须能被 UID 10001 读取。
 - 保持 SELinux Enforcing。挂载使用 `:z`/`:Z` 标签；遇到拒绝时检查 AVC、标签与 UID 映射，不要关闭安全策略。
 - 代理保持在内部网络，不要使用 host 网络。
@@ -73,3 +73,6 @@ https://t.me/c/123456789/42/567
 ## 验证
 
 见[自动化和手动验收](docs/acceptance.md)。
+
+**首次创建管理员：**请输入首次启动日志中的一次性初始化令牌。Secret 文件及
+令牌找回方法请参见[部署文档](docs/deployment.md)；请像密码一样保护令牌和日志。

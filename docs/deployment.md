@@ -67,35 +67,47 @@ Pass `--archive /srv/vault` to select a different dedicated parent. The archive 
 
 可加 `--archive /srv/vault` 指定归档父目录。挂载传播与 SELinux 说明见[存储文档](storage.md)。如需退出登录后继续运行，可为部署账号启用 linger。不要禁用 SELinux 或给应用容器增加挂载权限。
 
-## Docker UI access / Docker 网页入口
+## WebUI access / 网页入口
 
-Docker may ignore published ports on internal-only networks. Keep the application isolated. On the Linux Docker host, obtain its bridge IP (repeat after recreation):
+Open `http://NAS_IP:8086` from your LAN. Compose publishes only a fixed-destination WebUI forwarder; TeleVault remains on the internal-only network and cannot use the forwarder as a general egress proxy. Rootless Quadlet uses Podman's port forwarding. The WebAPI and SOCKS ports are not published.
 
-Docker 的纯内部网络可能不发布端口。不要为此给应用添加外网出口。先在 Linux 宿主机查询容器地址，重建容器后重新查询：
+局域网访问 `http://NAS_IP:8086`。Compose 的入站组件只转发固定 WebUI 地址，应用仍处于内部网络；Quadlet 使用 Podman 端口转发。代理接口不会发布。
 
-```sh
-docker inspect -f '{{(index .NetworkSettings.Networks "televault-internal").IPAddress}}' "$(docker ps -q --filter label=com.docker.compose.project=televault --filter label=com.docker.compose.service=televault)"
-```
+Set `TELEVAULT_BIND=127.0.0.1 TELEVAULT_PORT=8086` for a local-only Compose deployment, or set these variables before running the Quadlet installer. For IPv6, use `TELEVAULT_BIND='[::1]'` (loopback) or `TELEVAULT_BIND='[::]'` (all IPv6 interfaces); the host and engine must support IPv6 publishing. For an existing Quadlet edit `PublishPort`, run `systemctl --user daemon-reload`, then `systemctl --user restart televault.service`. An SSH tunnel is optional: `ssh -N -L 8086:127.0.0.1:8086 SERVER`. For remote access use HTTPS and a trusted reverse proxy, not direct exposure to the Internet.
 
-From your workstation, replace `BRIDGE_IP` and `SERVER` and keep this tunnel open. / 在浏览器所在机器替换容器地址和 SSH 主机名，保持隧道运行：
+设置 `TELEVAULT_BIND=127.0.0.1` 可仅允许本机访问；安装 Quadlet 前也可设置该变量。IPv6 绑定使用 `[::1]` 或 `[::]`（需宿主机和容器引擎支持）；已安装的 Quadlet 修改 `PublishPort` 后需重载并重启服务。远程访问可使用 SSH 隧道或 HTTPS 反向代理，请勿将管理界面直接暴露公网。
 
-```sh
-ssh -N -L 127.0.0.1:8080:BRIDGE_IP:8080 SERVER
-```
+IPv4 and IPv6 literal addresses and localhost are accepted automatically. For DNS names (including LAN hostnames), configure `TELEVAULT_UI_HOST` in Compose or `TV_HOST` in Quadlet as comma-separated names (optionally including ports). A proxy should preserve the original Host. Arbitrary DNS names cannot safely be accepted automatically: an attacker-controlled name could rebind to the NAS and bypass browser same-origin protection.
 
-For direct access from the Linux host, set `TELEVAULT_UI_HOST` to `BRIDGE_IP:8080` and recreate the service, checking its IP again. Quadlet publishes loopback directly. / Linux 宿主机本地浏览器也可配置允许的 Host 直接访问桥接地址。Quadlet 使用回环端口。
+IP 地址及 localhost 自动允许。域名（包括局域网主机名）需加入 `TELEVAULT_UI_HOST`（Quadlet 使用 `TV_HOST`），逗号分隔；反向代理保留原始 Host。任意域名自动信任会破坏 DNS Rebinding 防护。
 
 ## Browser setup / 网页初始化
 
-1. Visit <http://127.0.0.1:8080> directly or use a private SSH tunnel. Create the administrator before allowing any other client access. / 仅通过本机回环或私有隧道访问，第一时间创建管理员。
+1. Read the one-time setup token from `docker compose -f deploy/compose/compose.yaml logs televault` or `journalctl --user -u televault.service`, then visit `http://NAS_IP:8086` and create the administrator. / 查看首次启动日志中的初始化令牌，打开局域网地址并创建管理员。
 2. Enter `http://v2rayn:5080`, `socks5://v2rayn:10808` and the management key, or the actual internal endpoints. Import a subscription or choose a node, then run the proxy checks. Do not expose management or SOCKS ports publicly. / 填写代理内网地址和管理密钥，选择节点并通过检查。详见[代理说明](proxy.md)。
 3. Sign into Telegram, configure the Bot token, numeric owner ID and private-chat allowlist. Select staging limits, the default target name and its storage policy. Run checks and start. / 登录 Telegram、填写 Bot 和用户信息，设置暂存容量、目标和策略，完成自检后启动。
 4. Test with one small permitted file. Compare the staged and final sizes, check the task receipt and verify the host file under `<archive>/<task ID>/`. / 用小文件确认目标目录、任务回执和最终内容均正确。
 
-`TV_HOST` adds one exact Host header including port. `TV_TLS_CERT` and `TV_TLS_KEY` enable direct HTTPS. `TV_DATA` defaults to `/data`; `TV_STAGES` adds deployment-approved staging paths. Keep `/data` and backups private: they contain credentials and sessions. / 不要把管理网页直接暴露到公网；数据和备份含凭据与会话，须严格限制权限。
+`TV_HOST` accepts comma-separated trusted hostnames or exact host:port entries. `TV_TLS_CERT` and `TV_TLS_KEY` enable direct HTTPS. `TV_DATA` defaults to `/data`; `TV_STAGES` adds deployment-approved staging paths. Keep `/data` and backups private: they contain credentials and sessions. / 不要把管理网页直接暴露到公网；数据和备份含凭据与会话，须严格限制权限。
 
 ## Release / 发布
 
 The repository workflow uses `GITHUB_TOKEN` with package write permission for GHCR. For Docker Hub, configure Actions secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` with push access to `televault` and `televault-v2rayn`. Never pass registry credentials as image build arguments. Stable version tags publish `latest`; main builds use `edge`. Both include full commit SHA tags. Pin the deployment to a verified digest when reproducibility matters.
 
 GHCR 使用工作流自带的 `GITHUB_TOKEN`。Docker Hub 需配置上述两个 Actions Secrets，令牌须有两个镜像仓库的推送权限。发布后检查双架构清单、许可证和对应源码可用性，并按需要将 GHCR 包设为公开。需要固定版本时用摘要部署；不要把仓库凭据写入镜像或 Compose 文件。镜像更新前备份 `/data` 和 `/staging`。
+
+### Administrator setup token
+
+A new instance requires a one-time setup token before an administrator can be
+created. The generated token is printed in the first startup log; protect the
+logs. Until setup completes, it is also stored as `/data/setup-token` (mode
+0600) in the data volume. An operator with container access can retrieve it,
+for example, with `docker cp <container>:/data/setup-token ./setup-token` or
+`podman cp <container>:/data/setup-token ./setup-token`; protect and delete the
+local copy afterward. Existing administrators do not need a token.
+
+Alternatively set `TV_SETUP_TOKEN` or mount a secret and set
+`TV_SETUP_TOKEN_FILE` to its path. Supply a cryptographically random token of
+at least 32 bytes; only one source may be set. The persisted token takes
+precedence on restart. Creating the administrator consumes it; deleting the
+admin database is not a supported reset procedure.

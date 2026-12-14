@@ -91,8 +91,7 @@ COPY LICENSE THIRD_PARTY.md /licenses/
 # Zero-config defaults: serve the web interface on 0.0.0.0:8080 inside the
 # container, keep all state under /data and archive directly below /archive.
 # Mount host storage at /archive (or a subdirectory) to persist archived files.
-# Publish the port on host loopback unless a TLS reverse proxy or another
-# container needs it.
+# The deployment publishes host port 8086; use a loopback bind for local-only access.
 ENV HOME=/data \
     TMPDIR=/data \
     TV_LISTEN=:8080 \

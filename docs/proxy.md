@@ -23,7 +23,7 @@
 安全边界：
 
 - `5080` 是管理面，必须要求 Management Key。上游在容器/非回环监听时强制该 Key；
-  不要把 `5080` 发布到公网。默认 compose 只绑定 `127.0.0.1`。
+  默认 Compose 和 Quadlet 不发布 `5080` 到宿主机，仅供内部网络访问。
 - `10808` 是数据面代理入口。只有需要外联的代理容器应能访问它。
 - 不要禁用上游的监听地址、Management Key 或 CORS 策略来“方便访问”。
 - 本项目的 Go 客户端是原生 HTTP 客户端，不发送浏览器 `Origin`，不需要配置
@@ -181,7 +181,7 @@ Core 查找路径与数据目录不一致的问题。
 ### 4.4 验证
 
 ```sh
-curl -fsS http://127.0.0.1:5080/api/health
+docker compose -f deploy/compose/compose.yaml exec -T v2rayn bash -c 'exec 3<>/dev/tcp/127.0.0.1/5080; printf "GET /api/health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n" >&3; cat <&3'
 # {"status":"ok"}
 ```
 

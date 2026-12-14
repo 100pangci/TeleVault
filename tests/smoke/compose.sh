@@ -7,7 +7,7 @@
 #   TELEVAULT_IMAGE   application image (default: televault:check)
 #   V2RAYN_IMAGE      v2rayN WebAPI image for the independent deployment
 #                     (default: televault-webapi:ci, built by ci-webapi.sh)
-#   PORT              host loopback port (default 18081)
+#   PORT              host WebUI port (default 18081)
 #   SUDO              privilege command for cleaning container-owned host files
 #                     (default sudo)
 #
@@ -34,7 +34,7 @@ network_created=0
 active_compose=
 
 fail() {
-    printf 'compose smoke: %s\n' "$*" >&2
+    printf '::error::compose smoke: %s\n' "$*" >&2
     exit 1
 }
 for command in docker curl jq openssl; do
@@ -90,17 +90,16 @@ export TELEVAULT_DATA_HOST="$base/data"
 export TELEVAULT_STAGING_HOST="$base/staging"
 export TELEVAULT_ARCHIVE_HOST="$base/archive"
 export TELEVAULT_USERNS_MODE=host
-# Keep the Host and Origin used by a loopback SSH tunnel. Connect directly
-# to the isolated bridge IP from the Linux host, without granting egress.
-export TELEVAULT_UI_HOST=
-bridge_ip=
-curl() { command curl --noproxy '*' --connect-to "127.0.0.1:$port:$bridge_ip:8080" "$@"; }
+# Exercise the published host address, never the container bridge address.
+export TELEVAULT_BIND=0.0.0.0 TELEVAULT_PORT="$port" TELEVAULT_UI_HOST=nas.test
+host_ip=$(hostname -I | awk '{for (i=1;i<=NF;i++) if ($i ~ /^[0-9]+\./) {print $i; exit}}')
+[[ -n $host_ip ]] || fail "no host IPv4 address"
 export TELEVAULT_IMAGE="$image"
 
 wait_ready() {
     local origin=$1
     for _ in {1..60}; do
-        if curl -fsS "$origin/api/session" -o "$base/session.json" 2>/dev/null; then
+        if curl --noproxy "*" -fsS "$origin/api/session" -o "$base/session.json" 2>/dev/null; then
             return 0
         fi
         sleep 1
@@ -111,15 +110,16 @@ wait_ready() {
 
 api_setup() {
     local origin=$1
-    curl -fsS -c "$base/cookies" -H 'Content-Type: application/json' -H "Origin: $origin" \
-        -d '{"Create":true,"Password":"Smoke-Test-Password-2026"}' \
+    docker cp "$(docker compose -p "$project" -f "$active_compose" -f "$compose_host" ps -q televault):/data/setup-token" "$base/setup-token"
+    curl --noproxy "*" -fsS -c "$base/cookies" -H 'Content-Type: application/json' -H "Origin: $origin" \
+        -d "$(jq -n --rawfile token "$base/setup-token" '{Create:true, Password:"Smoke-Test-Password-2026", SetupToken:$token}')" \
         "$origin/api/login" >"$base/login.json"
     local csrf
     csrf=$(jq -er '.CSRF | select(length > 0)' "$base/login.json") || fail "login did not return a CSRF token"
-    curl -fsS -b "$base/cookies" -H 'Content-Type: application/json' -H "Origin: $origin" -H "X-CSRF: $csrf" \
+    curl --noproxy "*" -fsS -b "$base/cookies" -H 'Content-Type: application/json' -H "Origin: $origin" -H "X-CSRF: $csrf" \
         -d '{"Targets":[{"Name":"archive","Path":"/archive","Strategy":"direct","Device":"","FSType":"","MinFree":0}]}' \
         "$origin/api/storage_save" >"$base/save.json"
-    curl -fsS -b "$base/cookies" -H 'Content-Type: application/json' -H "Origin: $origin" -H "X-CSRF: $csrf" \
+    curl --noproxy "*" -fsS -b "$base/cookies" -H 'Content-Type: application/json' -H "Origin: $origin" -H "X-CSRF: $csrf" \
         -d '{}' "$origin/api/storage" >"$base/storage.json"
     jq -e '.Targets[] | select(.Name == "archive" and .Path == "/archive" and .Strategy == "direct")' \
         "$base/storage.json" >/dev/null || fail "direct /archive target was not saved"
@@ -127,16 +127,41 @@ api_setup() {
         fail "/archive is not writable through the Compose host mount"
 }
 
+# Use a positive control before attempting forbidden destinations. Unlike
+# wget, a TCP connect cannot mistake an HTTP refusal for network isolation.
+check_isolation() {
+    local id=$1
+    shift
+    docker run --rm --network "container:$id" python:3.13-alpine python -c '
+import socket
+import sys
+
+with socket.create_connection(("127.0.0.1", 8080), timeout=3):
+    pass
+for endpoint in sys.argv[1:]:
+    host, port = endpoint.rsplit(":", 1)
+    try:
+        with socket.create_connection((host, int(port)), timeout=3):
+            sys.exit("Unexpected direct connectivity to " + endpoint)
+    except OSError:
+        pass
+' "$@" || fail "network isolation probe failed"
+}
+
 check_common() {
     local file=$1
-    local origin="http://127.0.0.1:$port"
+    local origin="http://$host_ip:$port"
     local id
     id=$(docker compose -p "$project" -f "$file" -f "$compose_host" ps -q televault)
     [[ -n $id ]] || fail "TeleVault container was not created"
-    bridge_ip=$(docker inspect -f '{{(index .NetworkSettings.Networks "televault-internal").IPAddress}}' "$id")
-    [[ -n $bridge_ip ]] || fail "missing internal bridge IP"
     wait_ready "$origin"
-    curl -fsS "$origin/" -o "$base/index.html"
+    curl --noproxy "*" -fsS "http://127.0.0.1:$port/api/session" >/dev/null
+    [[ $(curl --noproxy "*" -s -o /dev/null -w "%{http_code}" -H "Host: attacker.example" "$origin/api/session") == 403 ]] || fail "untrusted Host accepted"
+    curl --noproxy "*" -fsS -H "Host: nas.test:$port" "$origin/api/session" >/dev/null || fail "trusted name rejected"
+    curl --noproxy "*" -fsS -H "Host: [2001:db8::1]:$port" "$origin/api/session" >/dev/null || fail "IPv6 Host rejected"
+    [[ $(curl --noproxy "*" -s -o /dev/null -w "%{http_code}" -H 'Content-Type: application/json' -H 'Origin: http://attacker.example' -d '{"Create":true,"Password":"Smoke-Test-Password-2026"}' "$origin/api/login") == 403 ]] || fail "cross-origin setup accepted"
+    [[ $(curl --noproxy "*" -s -o /dev/null -w "%{http_code}" -H 'Content-Type: application/json' -H "Origin: $origin" -d '{"Create":true,"Password":"Smoke-Test-Password-2026"}' "$origin/api/login") == 403 ]] || fail "setup without token accepted"
+    curl --noproxy "*" -fsS "$origin/" -o "$base/index.html"
     grep -q 'id="app"' "$base/index.html" || fail "embedded web interface is missing"
     api_setup "$origin"
     test -s "$TELEVAULT_DATA_HOST/tasks.db" || fail "Compose deployment did not persist /data/tasks.db"
@@ -151,6 +176,14 @@ check_common() {
     [[ $(docker network inspect -f '{{.Internal}}' televault-internal) == true ]] ||
         fail "televault-internal is not isolated"
     [[ $(docker inspect -f '{{.State.Running}}' "$id") == true ]] || fail "TeleVault stopped"
+    # A real process in TeleVault's network namespace cannot dial the public
+    # Internet or the forwarder's separate ingress-network address.
+    forward=$(docker compose -p "$project" -f "$file" -f "$compose_host" ps -q ui-forward)
+    ingress_ip=$(docker inspect -f '{{range $name, $net := .NetworkSettings.Networks}}{{if ne $name "televault-internal"}}{{$net.IPAddress}}{{end}}{{end}}' "$forward")
+    [[ -n $ingress_ip ]] || fail "forwarder missing ingress address"
+    # Prove the probe works using the local UI socket first. An image pull,
+    # namespace setup or a broken probe must fail the smoke test.
+    check_isolation "$id" "$ingress_ip:8080" "1.1.1.1:443"
 }
 
 if [[ $mode != independent ]]; then
@@ -161,6 +194,16 @@ if [[ $mode != independent ]]; then
     running=1
     docker compose -p "$project" -f "$compose_existing" -f "$compose_host" up -d --no-build
     check_common "$compose_existing"
+    # Rebind the published forwarder to a custom loopback-only port and
+    # recreate the application while retaining its data and administrator.
+    export TELEVAULT_BIND=127.0.0.1 TELEVAULT_PORT=$((port + 1))
+    docker compose -p "$project" -f "$compose_existing" -f "$compose_host" up -d --no-deps --force-recreate ui-forward televault
+    local_origin="http://127.0.0.1:$TELEVAULT_PORT"
+    wait_ready "$local_origin"
+    [[ $(curl --noproxy "*" -s -o /dev/null -w "%{http_code}" "http://$host_ip:$TELEVAULT_PORT/api/session") == 000 ]] || fail "loopback binding exposed on host IP"
+    jq -e '.Create == false' "$base/session.json" >/dev/null || fail "administrator lost after recreation"
+    curl --noproxy "*" -fsS -H 'Content-Type: application/json' -H "Origin: $local_origin" -d '{"Password":"Smoke-Test-Password-2026"}' "$local_origin/api/login" >/dev/null || fail "existing administrator cannot log in"
+    export TELEVAULT_BIND=0.0.0.0 TELEVAULT_PORT="$port"
     docker compose -p "$project" -f "$compose_existing" -f "$compose_host" down -v --remove-orphans >/dev/null
     running=0
     docker network rm televault-internal >/dev/null
@@ -198,6 +241,12 @@ docker compose -p "$project" -f "$compose_independent" -f "$compose_host" \
 docker compose -p "$project" -f "$compose_independent" -f "$compose_host" \
     exec -T v2rayn bash -c 'test -s /licenses/v2rayn/LICENSE && test -s /licenses/v2rayn/SOURCE && grep -q "GENERAL PUBLIC LICENSE" /licenses/v2rayn/LICENSE' ||
     fail "v2rayN GPL license or source offer is missing from the image"
+
+# With the real proxy stopped, a process in TeleVault's namespace must not be
+# able to fall back to a direct TCP connection to a Telegram DC.
+docker stop "$proxy_id" >/dev/null
+id=$(docker compose -p "$project" -f "$compose_independent" -f "$compose_host" ps -q televault)
+check_isolation "$id" "149.154.167.51:443"
 
 docker compose -p "$project" -f "$compose_independent" -f "$compose_host" down -v --remove-orphans >/dev/null
 running=0
