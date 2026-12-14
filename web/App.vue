@@ -50,6 +50,7 @@ import EmptyState from "./EmptyState.vue";
 import ConfirmDialog from "./ConfirmDialog.vue";
 import FormField from "./FormField.vue";
 import CapacityField from "./CapacityField.vue";
+import SelectField from "./SelectField.vue";
 import Feedback from "./Feedback.vue";
 import LogViewer from "./LogViewer.vue";
 import About from "./About.vue";
@@ -999,12 +1000,16 @@ const label = (s: string) =>
                 </article>
                 <label
                   >{{ t("暂存路径", "Staging path", "暫存路徑")
-                  }}<select v-model="settings.Stage">
-                    <option v-for="path in view.Stages" :key="path">
-                      {{ path }}
-                    </option>
-                  </select></label
-                >
+                  }}<SelectField
+                    v-model="settings.Stage"
+                    :label="t('暂存路径', 'Staging path', '暫存路徑')"
+                    :options="
+                      (view.Stages ?? []).map((value) => ({
+                        value,
+                        label: value,
+                      }))
+                    "
+                /></label>
                 <div class="section-heading">
                   <h2>{{ t("容量策略", "Capacity policy", "容量策略") }}</h2>
                   <p>

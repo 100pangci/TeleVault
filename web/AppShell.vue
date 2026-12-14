@@ -5,12 +5,17 @@ import {
   Menu,
   X,
   LogOut,
+  Languages,
+  Moon,
+  Sun,
+  Monitor,
   PanelLeftClose,
   PanelLeftOpen,
 } from "lucide-vue-next";
 import type { Component } from "vue";
 import { lang, t, csrf, api, run, busy } from "./client";
 import { theme } from "./theme";
+import SelectField from "./SelectField.vue";
 defineProps<{
   page: number;
   steps: string[];
@@ -55,10 +60,58 @@ function navigate(n: number) {
     @keydown.esc="drawer && toggleDrawer()"
   >
     <header class="app-bar">
-      <div class="bar-brand-row">
-        <div class="brand">
-          <div class="brand-mark"><Vault aria-hidden="true" /></div>
-          <span>TeleVault</span>
+      <div class="brand">
+        <div class="brand-mark"><Vault aria-hidden="true" /></div>
+        <span>TeleVault</span>
+      </div>
+      <div class="bar-actions">
+        <div class="bar-controls" :inert="drawer || undefined">
+          <SelectField
+            v-model="lang"
+            toolbar
+            label="Language"
+            :options="[
+              { value: 'zh-CN', label: '简体中文' },
+              { value: 'zh-TW', label: '繁體中文' },
+              { value: 'en', label: 'English' },
+            ]"
+          >
+            <template #icon><Languages aria-hidden="true" /></template>
+          </SelectField>
+          <SelectField
+            v-model="theme"
+            toolbar
+            :label="t('主题', 'Theme', '主題')"
+            :options="[
+              { value: 'system', label: t('跟随系统', 'System', '跟隨系統') },
+              { value: 'light', label: t('浅色', 'Light', '淺色') },
+              { value: 'dark', label: t('深色', 'Dark', '深色') },
+            ]"
+          >
+            <template #icon>
+              <component
+                :is="
+                  theme === 'light' ? Sun : theme === 'dark' ? Moon : Monitor
+                "
+                aria-hidden="true"
+              />
+            </template>
+          </SelectField>
+          <button
+            v-if="authenticated"
+            class="icon-button plain"
+            aria-label="Logout"
+            :title="t('退出登录', 'Logout', '登出')"
+            :disabled="busy"
+            @click="
+              run(async () => {
+                await api('logout');
+                csrf = '';
+              }, $event)
+            "
+          >
+            <LogOut aria-hidden="true" />
+          </button>
         </div>
         <button
           v-if="authenticated"
@@ -75,35 +128,6 @@ function navigate(n: number) {
           @click="toggleDrawer"
         >
           <component :is="drawer ? X : Menu" aria-hidden="true" />
-        </button>
-      </div>
-      <div class="bar-controls" :inert="drawer || undefined">
-        <select v-model="lang" aria-label="Language">
-          <option value="zh-CN">简体中文</option>
-          <option value="zh-TW">繁體中文</option>
-          <option value="en">English</option>
-        </select>
-        <select v-model="theme" :aria-label="t('主题', 'Theme', '主題')">
-          <option value="system">
-            {{ t("跟随系统", "System", "跟隨系統") }}
-          </option>
-          <option value="light">{{ t("浅色", "Light", "淺色") }}</option>
-          <option value="dark">{{ t("深色", "Dark", "深色") }}</option>
-        </select>
-        <button
-          v-if="authenticated"
-          class="icon-button plain"
-          aria-label="Logout"
-          :title="t('退出登录', 'Logout', '登出')"
-          :disabled="busy"
-          @click="
-            run(async () => {
-              await api('logout');
-              csrf = '';
-            }, $event)
-          "
-        >
-          <LogOut aria-hidden="true" />
         </button>
       </div>
     </header>

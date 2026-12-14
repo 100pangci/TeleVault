@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 export async function revealNav(page: Page) {
   const menu = page.getByRole("button", { name: "Menu", exact: true });
   if (
@@ -20,4 +20,21 @@ export async function confirmActionUI(page: Page) {
     .getByRole("button", { name: "Confirm action", exact: true })
     .click();
   await expect(dialog).not.toBeVisible();
+}
+
+// Exercise the real themed popup rather than bypassing the UI with selectOption.
+export async function chooseSelect(
+  page: Page,
+  control: Locator,
+  value: string,
+) {
+  control = control.and(page.getByRole("combobox"));
+  await control.click();
+  await expect(control).toHaveAttribute("aria-expanded", "true");
+  const list = page.getByRole("listbox");
+  await expect(list).toBeVisible();
+  await list
+    .locator('[role="option"][data-value=' + JSON.stringify(value) + "]")
+    .click();
+  await expect(control).toHaveAttribute("aria-expanded", "false");
 }

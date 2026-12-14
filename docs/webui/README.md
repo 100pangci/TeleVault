@@ -16,6 +16,9 @@ service, or additional UI framework is needed.
   Sidebar labels keep their single-line intrinsic geometry while width animates;
   the main content moves with the rail. The mobile navigation trigger sits in
   the app bar, and the drawer starts below it without obscuring page actions.
+  Language, theme, logout and navigation use compact 44px icon controls,
+  with a single 60px mobile bar. The language and theme menus show the current
+  selection and use the same accessible, theme-aware listbox as other forms.
   Wide workspaces and centered settings pages use different content measures.
 - The dashboard separates current activity, lifetime file totals, storage,
   connections and recent events. Shared grid tracks and gutters align the
@@ -33,7 +36,10 @@ service, or additional UI framework is needed.
   configuration actions.
 - FormField and CapacityField establish a stable label/control/helper/error
   structure. Decimal binary-unit conversion is exact using BigInt; the API
-  exposes exact byte strings for large limits.
+  exposes exact byte strings for large limits. Capacity fields omit redundant
+  formatted helper text and retain actionable validation errors. The eight
+  selection controls share an anchored menu with viewport-aware placement,
+  keyboard navigation, type-ahead, and focus restoration.
 - A fixed top loading bar, scoped pending controls and floating toasts leave
   document geometry unchanged. Motion tokens cover entry, selection, drawer,
   dialog, detail, progress and toast transitions, with reduced-motion support.
@@ -43,7 +49,7 @@ service, or additional UI framework is needed.
   use the safe event catalog.
 - About shows the linked application version, source revision, platform and Go
   runtime, with equal-height information cards, a distinct brand surface,
-  copyable build information, project links and locally embedded WebUI
+  copyable build information, project links, Docker Hub image tags and locally embedded WebUI
   license notices. It is not a setup step.
 
 ## Persistent observability
@@ -70,14 +76,14 @@ allocation. The pre-2.0 baseline was `a66441b7f58ab300d0dde94f5cae140858aa8224`;
 the previous main (`7a9c589888eed7e4623c55f19f54f772f6a027d3`) was rebuilt for
 the polish comparison.
 
-| Artifact | Before 2.0 | Previous main | Polished |
-| --- | ---: | ---: | ---: |
-| JavaScript | 137,751 | 172,549 | 177,375 |
-| CSS | 24,551 | 36,127 | 43,846 |
-| HTML | 394 | 440 | 440 |
-| Initial theme script | 0 | 239 | 239 |
-| Bundled license notices | 7,718 | 7,718 | 7,718 |
-| **Embedded total** | **170,414** | **217,073** | **229,618** |
+| Artifact | Before 2.0 | Previous main | Polished | Refined controls |
+| --- | ---: | ---: | ---: | ---: |
+| JavaScript | 137,751 | 172,549 | 177,375 | 182,825 |
+| CSS | 24,551 | 36,127 | 43,846 | 45,482 |
+| HTML | 394 | 440 | 440 | 440 |
+| Initial theme script | 0 | 239 | 239 | 239 |
+| Bundled license notices | 7,718 | 7,718 | 7,718 | 7,718 |
+| **Embedded total** | **170,414** | **217,073** | **229,618** | **236,704** |
 
 No additional runtime dependency, image or font assets are shipped.
 The screenshots are documentation, not embedded resources.
@@ -102,6 +108,7 @@ WebP conversions are lossless.
 | Telegram | [Account](daily-telegram.webp), [Phone prompt](telegram-phone.webp), [QR prompt](telegram-qr.webp), [Bot](daily-bot.webp), [Sign-out confirmation](daily-confirmation.webp) |
 | Storage and archive | [Whole page](storage-archive.webp), [Mount status](storage-mounts.webp), [Approvals](storage-requests.webp), [Mobile](daily-storage-mobile.webp) |
 | Staging | [Daily form](daily-staging.webp), [Form after save](staging.webp), [Idle](staging-idle.webp), [Loading](staging-loading.webp), [Saved](staging-saved.webp) |
+| Refined controls | [Capacity menu dark](select-1280-dark.webp), [Light](select-1280-light.webp), [Mobile](select-390-dark.webp), [Toolbar desktop](toolbar-1280.webp), [Toolbar mobile](toolbar-390.webp) |
 | Additional management pages | [Authorized users](daily-users.webp), [Environment checks](daily-checks.webp), [Services](daily-services.webp) |
 | System logs | [Desktop](system-logs.webp), [Mobile](system-logs-mobile.webp) |
 | About | [Desktop](about-desktop.webp), [Mobile](about-mobile.webp), [简体中文](about-zh-CN.webp) |
@@ -137,6 +144,9 @@ boxes during staged saves, unit changes and toast display, shared dashboard
 tracks and About card height. The daily-management fixture additionally checks
 mounts and approvals precede configuration, mobile metric alignment, drawer
 placement and confirmation dialog focus, and captures all management regions.
+The select regression verifies theme-selected colors, viewport bounds, stable
+field geometry, error visibility, exact conversions, compact toolbar geometry,
+and keyboard cancellation, selection and focus restoration.
 Sidebar tests sample every render frame during
 collapse and expansion in all three languages. QR tests compare all modules
 against upstream bitmaps, verify image decoding, rotation and page reload.

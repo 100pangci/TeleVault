@@ -1,13 +1,8 @@
 <script setup lang="ts">
 import { ref, watch, computed, useId } from "vue";
 import { t } from "./client";
-import {
-  units,
-  parseCapacity,
-  displayCapacity,
-  formatTotal,
-  type Unit,
-} from "./capacity";
+import SelectField from "./SelectField.vue";
+import { units, parseCapacity, displayCapacity, type Unit } from "./capacity";
 const props = defineProps<{
   label: string;
   modelValue: number;
@@ -44,14 +39,20 @@ watch(
 function update() {
   emit("update:modelValue", unsafe.value ? NaN : Number(parsed.value));
 }
-function changeUnit(event: Event) {
-  const target = event.target as HTMLSelectElement;
+const unitOptions = units.map((value) => ({ value, label: value }));
+const error = computed(() =>
+  unsafe.value
+    ? t(
+        "请输入可精确表示的整数字节值",
+        "Enter an exactly representable integer byte value",
+        "請輸入可精確表示的整數位元組值",
+      )
+    : "",
+);
+function changeUnit(next: Unit) {
   const amount = parsed.value;
-  if (amount === undefined) {
-    target.value = unit.value;
-    return;
-  }
-  unit.value = target.value as Unit;
+  if (amount === undefined) return;
+  unit.value = next;
   value.value = displayCapacity(amount, unit.value);
   update();
 }
@@ -64,25 +65,18 @@ function changeUnit(event: Event) {
         v-model="value"
         inputmode="decimal"
         :aria-invalid="unsafe"
-        :aria-describedby="helperID"
+        :aria-describedby="unsafe ? helperID : undefined"
         @input="update"
       />
     </label>
-    <select
-      :aria-label="label + ' · ' + t('单位', 'Unit', '單位')"
-      :value="unit"
+    <SelectField
+      :label="label + ' · ' + t('单位', 'Unit', '單位')"
+      :model-value="unit"
+      :options="unitOptions"
       @change="changeUnit"
-    >
-      <option v-for="u in units" :key="u">{{ u }}</option>
-    </select>
-    <small :id="helperID" class="field-support" :class="{ problem: unsafe }">{{
-      unsafe
-        ? t(
-            "请输入可精确表示的整数字节值",
-            "Enter an exactly representable integer byte value",
-            "請輸入可精確表示的整數位元組值",
-          )
-        : formatTotal(parsed?.toString())
+    />
+    <small v-if="unsafe" :id="helperID" class="field-support problem">{{
+      error
     }}</small>
   </div>
 </template>

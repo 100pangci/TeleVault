@@ -1,3 +1,4 @@
+import { chooseSelect } from "./browser-ui";
 import { test, expect } from "@playwright/test";
 import { spawn, execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -28,7 +29,7 @@ for (const mode of ["code", "qr"])
       const url = (await lines[Symbol.asyncIterator]().next()).value as string;
       expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
       await page.goto(url);
-      await page.getByLabel("Language").selectOption("en");
+      await chooseSelect(page, page.getByLabel("Language"), "en");
       await page
         .getByLabel(/Setup token/)
         .fill("test-setup-token-01234567890123456789");

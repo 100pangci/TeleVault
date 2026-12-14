@@ -5,7 +5,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { navigateUI, revealNav } from "./browser-ui";
+import { navigateUI, revealNav, chooseSelect } from "./browser-ui";
 
 const exe = join(
   mkdtempSync(join(tmpdir(), "tv-storage-")),
@@ -31,7 +31,7 @@ test.beforeEach(async ({ page }) => {
   url = (await lines[Symbol.asyncIterator]().next()).value as string;
   expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
   await page.goto(url);
-  await page.getByLabel("Language").selectOption("en");
+  await chooseSelect(page, page.getByLabel("Language"), "en");
   await page
     .getByLabel(/Setup token/)
     .fill("test-setup-token-01234567890123456789");
@@ -92,7 +92,7 @@ test("storage state, files and multilingual labels", async ({ page }) => {
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(375);
 
-  await page.getByLabel("Language").selectOption("zh-CN");
+  await chooseSelect(page, page.getByLabel("Language"), "zh-CN");
   await revealNav(page);
   await expect(
     page.getByRole("button", { name: "存储目标", exact: true }),
@@ -104,7 +104,7 @@ test("storage state, files and multilingual labels", async ({ page }) => {
   await expect(
     page.getByTestId("file").filter({ hasText: "clip.mp4" }),
   ).toContainText("已暂存");
-  await page.getByLabel("Language").selectOption("zh-TW");
+  await chooseSelect(page, page.getByLabel("Language"), "zh-TW");
   await revealNav(page);
   await expect(
     page.getByRole("button", { name: "儲存目標", exact: true }),
@@ -124,7 +124,7 @@ test("targets validate paths and mount details before saving", async ({
     page.getByRole("button", { name: "Save targets" }),
   ).toBeDisabled();
   await card.getByLabel("Name").fill("extra");
-  await card.getByLabel("Strategy").selectOption("mount_confirm");
+  await chooseSelect(page, card.getByLabel("Strategy"), "mount_confirm");
   await expect(card.getByLabel("Path")).toHaveValue("/archive/extra");
   await expect(card).toContainText("Mount strategies require a major:minor");
   await expect(card).toContainText("Mount strategies require a filesystem");
@@ -194,13 +194,13 @@ test("archive decisions are localized separately from genuine storage errors", a
     "Waiting for archive confirmation. Files are staged.",
   );
   await expect(pending.locator(".task-detail [role=alert]")).toHaveCount(0);
-  await page.getByLabel("Language").selectOption("zh-CN");
+  await chooseSelect(page, page.getByLabel("Language"), "zh-CN");
   await expect(pending.locator(".status-badge").first()).toHaveText(
     "等待确认归档",
   );
   await expect(declined).toContainText("本次挂载已暂缓归档");
   await expect(offline).toContainText("存储服务不可用");
-  await page.getByLabel("Language").selectOption("zh-TW");
+  await chooseSelect(page, page.getByLabel("Language"), "zh-TW");
   await expect(pending.locator(".status-badge").first()).toHaveText(
     "等待確認歸檔",
   );
@@ -217,7 +217,7 @@ test("archive all operates across task filters without approving mounts", async 
   await request.getByRole("button", { name: "Decline" }).click();
   await expect(request).toContainText("Declined");
   await nav(page, "Tasks");
-  await page.getByLabel("Filter").selectOption("COMPLETED");
+  await chooseSelect(page, page.getByLabel("Filter"), "COMPLETED");
   await expect(page.locator(".task-entry")).toHaveCount(2);
   await page.getByRole("button", { name: "Archive all", exact: true }).click();
   await expect(page.getByRole("dialog")).toContainText(
@@ -294,7 +294,7 @@ test("daily dashboard and storage prioritize operations on desktop and mobile", 
     );
   };
   await page.setViewportSize({ width: 1920, height: 1080 });
-  await page.getByLabel("Theme").selectOption("light");
+  await chooseSelect(page, page.getByLabel("Theme"), "light");
   await settle();
   await expect(page.getByTestId("setup-progress")).toHaveCount(0);
   const mounts = page.locator("#storage-mounts");
@@ -362,7 +362,7 @@ test("daily dashboard and storage prioritize operations on desktop and mobile", 
     animations: "disabled",
     fullPage: true,
   });
-  await page.getByLabel("Theme").selectOption("dark");
+  await chooseSelect(page, page.getByLabel("Theme"), "dark");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await page.screenshot({
     path: test.info().outputPath("daily-overview-dark.png"),

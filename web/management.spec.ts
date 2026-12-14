@@ -6,7 +6,12 @@ import { join } from "node:path";
 import { createServer } from "node:net";
 import { createServer as httpServer } from "node:http";
 import { randomUUID } from "node:crypto";
-import { navigateUI, confirmActionUI, revealNav } from "./browser-ui";
+import {
+  navigateUI,
+  confirmActionUI,
+  revealNav,
+  chooseSelect,
+} from "./browser-ui";
 
 const dir = mkdtempSync(join(tmpdir(), "tv-browser-"));
 const exe = join(dir, process.platform === "win32" ? "tv.exe" : "tv");
@@ -66,7 +71,7 @@ test.beforeEach(async ({ page }) => {
     })
     .toBe(true);
   await page.goto(url);
-  await page.getByLabel("Language").selectOption("en");
+  await chooseSelect(page, page.getByLabel("Language"), "en");
   if (test.info().title.startsWith("setup, validation"))
     await page.screenshot({
       animations: "disabled",
@@ -384,9 +389,13 @@ test("responsive design system, local themes, languages and strict CSP", async (
   ]) {
     await page.setViewportSize({ width, height });
     for (const language of ["en", "zh-CN", "zh-TW"]) {
-      await page.getByLabel("Language").selectOption(language);
+      await chooseSelect(page, page.getByLabel("Language"), language);
       for (const theme of ["light", "dark"]) {
-        await page.locator(".bar-controls select").nth(1).selectOption(theme);
+        await chooseSelect(
+          page,
+          page.locator(".bar-controls .select-control").nth(1),
+          theme,
+        );
         await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
         if (width === 1920 && language === "en") {
           const ratios = await page.evaluate(() => {
@@ -468,7 +477,11 @@ test("responsive design system, local themes, languages and strict CSP", async (
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("lang", "zh-TW");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await page.locator(".bar-controls select").nth(1).selectOption("system");
+  await chooseSelect(
+    page,
+    page.locator(".bar-controls .select-control").nth(1),
+    "system",
+  );
   await page.emulateMedia({ colorScheme: "light" });
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await page.emulateMedia({ colorScheme: "dark" });
@@ -517,7 +530,7 @@ test("staging geometry, exact units, overlay loading and toast", async ({
     );
   });
   // Measure all controls in one rendering snapshot relative to the form.
-  // Browser focus may scroll the viewport while a native select is changing;
+  // Browser focus may scroll the viewport while a select is changing;
   // it must not be confused with a change to the form's actual layout.
   const handles = await Promise.all(
     [capacity, reserve, threads, parallel].map((control) =>
@@ -549,12 +562,20 @@ test("staging geometry, exact units, overlay loading and toast", async ({
   expect(c.y).toBe(d.y);
   expect(c.height).toBe(d.height);
   await capacity.fill("53687091201");
-  await page.getByLabel("Capacity · Unit", { exact: true }).selectOption("GiB");
+  await chooseSelect(
+    page,
+    page.getByLabel("Capacity · Unit", { exact: true }),
+    "GiB",
+  );
   await expect(page.getByLabel("Capacity (GiB)", { exact: true })).toHaveValue(
     "50.000000000931322574615478515625",
   );
   expect(await geometry()).toEqual(original);
-  await page.getByLabel("Capacity · Unit", { exact: true }).selectOption("B");
+  await chooseSelect(
+    page,
+    page.getByLabel("Capacity · Unit", { exact: true }),
+    "B",
+  );
   await expect(capacity).toHaveValue("53687091201");
   expect(await geometry()).toEqual(original);
   const saveButton = button(page, "Save");
@@ -622,10 +643,10 @@ test("lifetime usage and safe system events in the real service", async ({
   await expect(
     page.getByRole("button", { name: "Resume live", exact: true }),
   ).toBeVisible();
-  await page.getByLabel("Level", { exact: true }).selectOption("ERROR");
+  await chooseSelect(page, page.getByLabel("Level", { exact: true }), "ERROR");
   await button(page, "Apply filters").click();
   await expect(logs).toContainText("No matching events");
-  await page.getByLabel("Level", { exact: true }).selectOption("");
+  await chooseSelect(page, page.getByLabel("Level", { exact: true }), "");
   await button(page, "Apply filters").click();
   await expect(logs).toContainText("Management service started");
   const download = page.waitForEvent("download");
@@ -681,6 +702,10 @@ test("about shows linked build metadata and local license notices", async ({
     "href",
     "https://github.com/100pangci/TeleVault/commit/1234567890abcdef1234567890abcdef12345678",
   );
+  await expect(page.getByRole("link", { name: "Releases" })).toHaveAttribute(
+    "href",
+    "https://hub.docker.com/r/ywpc05/televault/tags",
+  );
   const notices = await page.request.get(url + "/licenses.md");
   // Use the real embedded server rather than an online license service.
   expect(notices.ok()).toBe(true);
@@ -707,7 +732,7 @@ test("dashboard and about use aligned equal-height grid tracks", async ({
   for (const width of [1920, 1280]) {
     await page.setViewportSize({ width, height: 1080 });
     for (const language of ["en", "zh-CN", "zh-TW"]) {
-      await page.getByLabel("Language").selectOption(language);
+      await chooseSelect(page, page.getByLabel("Language"), language);
       // The first and last navigation entries are Overview and About.
       const names = await page
         .locator("nav .nav-item")
@@ -811,7 +836,7 @@ test("sidebar width motion never wraps labels or moves navigation icons", async 
   await page.setViewportSize({ width: 1280, height: 1080 });
   await page.emulateMedia({ reducedMotion: "no-preference" });
   for (const language of ["en", "zh-CN", "zh-TW"]) {
-    await page.getByLabel("Language").selectOption(language);
+    await chooseSelect(page, page.getByLabel("Language"), language);
     // Measure real render frames, including intermediate widths; do not force
     // CSS animations to finish or replace them with a synthetic transition.
     const transition = async () =>
@@ -897,4 +922,144 @@ test("sidebar width motion never wraps labels or moves navigation icons", async 
       .first()
       .evaluate((el) => getComputedStyle(el).opacity),
   ).toBe("1");
+});
+
+test("themed selects are anchored, keyboard accessible, and capacity has no redundant helper", async ({
+  page,
+}) => {
+  const violations: string[] = [];
+  page.on("pageerror", (e) => violations.push(e.message));
+  page.on("console", (m) => {
+    if (
+      /content security policy|violat.*directive|refused to (load|apply|execute)/i.test(
+        m.text(),
+      )
+    )
+      violations.push(m.text());
+  });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await nav(page, "Staging");
+  const unit = page.getByRole("combobox", {
+    name: "Capacity · Unit",
+    exact: true,
+  });
+  const capacity = page.getByLabel("Capacity (B)", { exact: true });
+  const field = page.locator(".staging-capacity .capacity-field").first();
+  await expect(capacity).toHaveValue("53687091200");
+  await expect(field.locator(".field-support")).toHaveCount(0);
+  await chooseSelect(page, unit, "GiB");
+  const gib = page.getByLabel("Capacity (GiB)", { exact: true });
+  await expect(gib).toHaveValue("50");
+  await expect(field.locator(".field-support")).toHaveCount(0);
+  await gib.fill("invalid");
+  await expect(gib).toHaveAttribute("aria-invalid", "true");
+  await expect(field.locator(".field-support")).toContainText(
+    "exactly representable",
+  );
+  await gib.fill("50");
+  await expect(field.locator(".field-support")).toHaveCount(0);
+
+  const theme = page.getByRole("combobox", { name: "Theme", exact: true });
+  for (const [width, height] of [
+    [1280, 900],
+    [390, 844],
+    [320, 640],
+  ]) {
+    await page.setViewportSize({ width, height });
+    for (const mode of ["light", "dark"]) {
+      await chooseSelect(page, theme, mode);
+      const toolbar = await page.locator(".app-bar").evaluate((el) => {
+        const bar = el.getBoundingClientRect();
+        const brand = el.querySelector(".brand")!.getBoundingClientRect();
+        return {
+          height: bar.height,
+          brandRight: brand.right,
+          center: bar.top + bar.height / 2,
+          controls: [...el.querySelectorAll("button")]
+            .filter((button) => button.getBoundingClientRect().width > 0)
+            .map((button) => {
+              const { left, right, top, width, height } =
+                button.getBoundingClientRect();
+              return { left, right, top, width, height };
+            }),
+        };
+      });
+      expect(toolbar.height).toBeLessThanOrEqual(64);
+      expect(toolbar.controls).toHaveLength(width < 760 ? 4 : 3);
+      for (const control of toolbar.controls) {
+        expect(control.width).toBeGreaterThanOrEqual(44);
+        expect(control.height).toBeGreaterThanOrEqual(44);
+        expect(control.left).toBeGreaterThanOrEqual(toolbar.brandRight);
+        expect(control.right).toBeLessThanOrEqual(width);
+        expect(
+          Math.abs(control.top + control.height / 2 - toolbar.center),
+        ).toBeLessThan(1);
+      }
+      await expect(theme).toHaveAttribute(
+        "aria-description",
+        mode === "dark" ? "Dark" : "Light",
+      );
+      if (mode === "dark" && (width === 1280 || width === 390)) {
+        await theme.click();
+        await expect(
+          page.getByRole("listbox", { name: "Theme" }),
+        ).toBeVisible();
+        await page.screenshot({
+          path: test.info().outputPath(`toolbar-${width}.png`),
+          animations: "disabled",
+        });
+        await theme.press("Escape");
+      }
+      await unit.scrollIntoViewIfNeeded();
+      const before = await gib.boundingBox();
+      await unit.click();
+      const list = page.getByRole("listbox", { name: "Capacity · Unit" });
+      await expect(list).toBeVisible();
+      const selected = list.getByRole("option", { name: "GiB", exact: true });
+      await expect(selected).toHaveAttribute("aria-selected", "true");
+      const geometry = await list.evaluate((el) => {
+        const { left, top, right, bottom } = el.getBoundingClientRect();
+        const option = el.querySelector('[aria-selected="true"]')!;
+        const color = getComputedStyle(option).backgroundColor;
+        const token = getComputedStyle(document.documentElement)
+          .getPropertyValue("--primary-container")
+          .trim();
+        const expected =
+          "rgb(" +
+          [1, 3, 5].map((i) => parseInt(token.slice(i, i + 2), 16)).join(", ") +
+          ")";
+        return { left, top, right, bottom, color, expected };
+      });
+      expect(geometry.left).toBeGreaterThanOrEqual(0);
+      expect(geometry.top).toBeGreaterThanOrEqual(0);
+      expect(geometry.right).toBeLessThanOrEqual(width);
+      expect(geometry.bottom).toBeLessThanOrEqual(height);
+      expect(geometry.color).toBe(geometry.expected);
+      expect(await gib.boundingBox()).toEqual(before);
+      if (width === 1280 || (width === 390 && mode === "dark"))
+        await page.screenshot({
+          path: test.info().outputPath(`select-${width}-${mode}.png`),
+          animations: "disabled",
+        });
+      await unit.press("Escape");
+      await expect(list).toHaveCount(0);
+      await expect(unit).toBeFocused();
+      await expect(gib).toHaveValue("50");
+    }
+  }
+  await unit.press("Enter");
+  await unit.press("End");
+  await unit.press("Enter");
+  await expect(page.getByLabel("Capacity (TiB)", { exact: true })).toHaveValue(
+    "0.048828125",
+  );
+  await unit.press("Enter");
+  await unit.press("Home");
+  await unit.press("Enter");
+  await expect(capacity).toHaveValue("53687091200");
+  await unit.press("Enter");
+  await unit.press("Tab");
+  await expect(page.getByRole("listbox")).toHaveCount(0);
+  await expect(unit).not.toBeFocused();
+  expect(violations).toEqual([]);
 });

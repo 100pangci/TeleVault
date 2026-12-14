@@ -9,6 +9,7 @@ import {
   FileBox,
 } from "lucide-vue-next";
 import CapacityField from "./CapacityField.vue";
+import SelectField from "./SelectField.vue";
 import StatusBadge from "./StatusBadge.vue";
 import ProgressBar from "./ProgressBar.vue";
 import EmptyState from "./EmptyState.vue";
@@ -524,12 +525,12 @@ watch(
             /></label>
             <label
               >{{ t("策略", "Strategy", "策略")
-              }}<select v-model="item.Strategy" @change="changed(item)">
-                <option v-for="s in strategies" :key="s.value" :value="s.value">
-                  {{ s.label }}
-                </option>
-              </select></label
-            >
+              }}<SelectField
+                v-model="item.Strategy"
+                :label="t('策略', 'Strategy', '策略')"
+                :options="strategies"
+                @change="changed(item)"
+            /></label>
             <label
               >{{ t("路径", "Path", "路徑")
               }}<input

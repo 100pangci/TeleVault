@@ -84,7 +84,7 @@ async function copyBuild() {
           }}<ExternalLink aria-hidden="true"
         /></a>
         <a
-          :href="source + '/releases'"
+          href="https://hub.docker.com/r/ywpc05/televault/tags"
           target="_blank"
           rel="noopener noreferrer"
           ><ExternalLink aria-hidden="true" />{{

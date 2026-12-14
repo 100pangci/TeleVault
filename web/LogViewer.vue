@@ -12,6 +12,7 @@ import { api, t, text, message, type LogEvent, type LogPage } from "./client";
 import { modules, logMessage } from "./log-labels";
 import StatusBadge from "./StatusBadge.vue";
 import EmptyState from "./EmptyState.vue";
+import SelectField from "./SelectField.vue";
 const entries = ref<LogEvent[]>([]),
   level = ref(""),
   module = ref(""),
@@ -189,22 +190,30 @@ onUnmounted(() => {
     <form @submit.prevent="fetchPage('reset')" class="log-filters">
       <label
         >{{ t("级别", "Level", "等級")
-        }}<select v-model="level" :aria-label="t('级别', 'Level', '等級')">
-          <option value="">{{ t("全部", "All", "全部") }}</option>
-          <option>INFO</option>
-          <option>WARN</option>
-          <option>ERROR</option>
-        </select></label
-      >
+        }}<SelectField
+          v-model="level"
+          :label="t('级别', 'Level', '等級')"
+          :options="[
+            { value: '', label: t('全部', 'All', '全部') },
+            ...['INFO', 'WARN', 'ERROR'].map((value) => ({
+              value,
+              label: value,
+            })),
+          ]"
+      /></label>
       <label
         >{{ t("模块", "Module", "模組")
-        }}<select v-model="module" :aria-label="t('模块', 'Module', '模組')">
-          <option value="">{{ t("全部", "All", "全部") }}</option>
-          <option v-for="(label, key) in moduleNames" :key="key" :value="key">
-            {{ label }}
-          </option>
-        </select></label
-      >
+        }}<SelectField
+          v-model="module"
+          :label="t('模块', 'Module', '模組')"
+          :options="[
+            { value: '', label: t('全部', 'All', '全部') },
+            ...Object.entries(moduleNames).map(([value, label]) => ({
+              value,
+              label,
+            })),
+          ]"
+      /></label>
       <label
         >{{ t("开始时间", "From", "開始時間")
         }}<input

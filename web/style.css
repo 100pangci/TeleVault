@@ -138,7 +138,7 @@ svg {
 }
 button,
 input,
-select {
+.select-control {
   font-family: inherit;
   max-width: 100%;
 }
@@ -204,7 +204,7 @@ button.icon-button {
   outline: none;
 }
 input,
-select {
+.select-control {
   width: 100%;
   min-width: 0;
   min-height: var(--control);
@@ -216,20 +216,17 @@ select {
   border-radius: var(--radius-sm);
 }
 input:focus,
-select:focus {
+.select-control:focus {
   border-color: var(--primary);
   outline-offset: 1px;
 }
 input:disabled,
-select:disabled {
+.select-control:disabled {
   opacity: 0.6;
 }
 input::placeholder {
   color: var(--on-surface-variant);
   opacity: 0.8;
-}
-select {
-  cursor: pointer;
 }
 label {
   display: grid;
@@ -288,7 +285,7 @@ article {
   min-width: 0;
 }
 .row input,
-.row select {
+.row .select-control {
   flex: 1 1 180px;
 }
 .spacer {
@@ -342,24 +339,11 @@ article {
   width: 23px;
   height: 23px;
 }
+.bar-actions,
 .bar-controls {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-}
-.bar-controls select {
-  width: auto;
-  font-size: 0.82rem;
-  min-height: 38px;
-  padding-block: 7px;
-  background: var(--surface-container);
-  border-color: var(--outline-variant);
-}
-.bar-brand-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-width: 0;
 }
 .app-shell {
   min-height: 100dvh;
@@ -773,7 +757,7 @@ button.nav-item.selected {
   align-items: center;
   gap: 12px;
 }
-.task-toolbar select {
+.task-toolbar .select-control {
   width: auto;
 }
 .storage-nav {
@@ -858,20 +842,17 @@ button.nav-item.selected {
 }
 @media (max-width: 760px) {
   :root {
-    --bar-height: 104px;
+    --bar-height: 60px;
   }
   .app-bar {
     height: var(--bar-height);
     min-height: var(--bar-height);
-    flex-direction: column;
-    align-items: stretch;
-    justify-content: center;
-    padding: 5px 12px;
+    padding: 0 8px;
     gap: 4px;
   }
   .brand {
-    font-size: 1.18rem;
-    gap: 8px;
+    font-size: 1.05rem;
+    gap: 6px;
   }
   .brand-mark {
     width: 32px;
@@ -882,13 +863,9 @@ button.nav-item.selected {
     width: 20px;
     height: 20px;
   }
+  .bar-actions,
   .bar-controls {
-    gap: 6px;
-  }
-  .bar-controls select {
-    flex: 1;
-    min-width: 0;
-    min-height: 44px;
+    gap: 0;
   }
   .main-content {
     margin: 0;
@@ -975,7 +952,7 @@ button.nav-item.selected {
   .task-toolbar {
     align-items: stretch;
   }
-  .task-toolbar select {
+  .task-toolbar .select-control {
     flex: 1 1 140px;
     width: auto;
   }
@@ -1029,6 +1006,7 @@ button.nav-item.selected {
   --ease-exit: cubic-bezier(0.3, 0, 0.8, 0.15);
   --layer-bar: 20;
   --layer-drawer: 31;
+  --layer-select: 35;
   --layer-toast: 40;
   --layer-loading: 41;
 }
@@ -1195,9 +1173,9 @@ button[data-pending]::after {
   align-items: start;
 }
 .grid > label > input,
-.grid > label > select,
+.grid > label > .select-control,
 .field-label > input,
-.field-label > select {
+.field-label > .select-control {
   height: var(--control);
   min-height: var(--control);
 }
@@ -1221,7 +1199,7 @@ button[data-pending]::after {
 .capacity-field .field-label {
   grid-template-rows: auto var(--control);
 }
-.capacity-field > select {
+.capacity-field > .select-control {
   height: var(--control);
   grid-column: 2;
   grid-row: 1;
@@ -1376,7 +1354,7 @@ section.panel,
     display: grid;
     grid-template-rows: subgrid;
   }
-  .grid > .capacity-field > select {
+  .grid > .capacity-field > .select-control {
     grid-row: 2;
     align-self: start;
   }
@@ -2275,4 +2253,103 @@ button[data-pending]:not(.node-tile)::after {
     width: 30px;
     height: 30px;
   }
+}
+
+/* Theme-owned, anchored select menus. Fixed positioning avoids clipping a
+   field's neighbours or moving the form when a menu opens. */
+button.select-control {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  font-weight: 400;
+  text-align: start;
+  line-height: 1.3;
+}
+button.select-control.toolbar-select {
+  width: var(--control);
+  height: var(--control);
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  justify-content: center;
+}
+button.select-control.toolbar-select[aria-expanded="true"] {
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+}
+.select-control.toolbar-select > svg {
+  width: 21px;
+  height: 21px;
+  transform: none;
+}
+.capacity-field > button.select-control {
+  padding-inline: 8px;
+  gap: 4px;
+}
+.select-control > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.select-control > svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  transition: transform var(--motion-fast) var(--ease-standard);
+}
+.select-control[aria-expanded="true"] {
+  border-color: var(--primary);
+}
+.select-control:not(.toolbar-select)[aria-expanded="true"] > svg {
+  transform: rotate(180deg);
+}
+button.select-control:not(:disabled):active {
+  transform: none;
+}
+.select-menu {
+  z-index: var(--layer-select);
+  position: fixed;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  box-sizing: border-box;
+  padding: 6px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--outline-variant);
+  background: var(--surface-container-high);
+  color: var(--on-surface);
+  box-shadow: var(--elevate2);
+  animation: fade-in var(--motion-fast) var(--ease-enter);
+}
+.select-option {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  color: var(--on-surface);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.select-option[aria-selected="true"] {
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+  font-weight: 650;
+}
+.select-option.active {
+  outline: 1px solid var(--primary);
+  outline-offset: -1px;
+}
+.select-option.active:not([aria-selected="true"]) {
+  background: var(--surface-container-highest);
+}
+.select-option > svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
 }

@@ -26,6 +26,7 @@ import {
 import StatusBadge from "./StatusBadge.vue";
 import ProgressBar from "./ProgressBar.vue";
 import EmptyState from "./EmptyState.vue";
+import SelectField from "./SelectField.vue";
 const props = defineProps<{ tasks: Task[] }>();
 const link = ref(""),
   filter = ref(""),
@@ -135,22 +136,17 @@ async function act(op: string, id = "") {
   </form>
   <div class="task-toolbar">
     <div class="row">
-      <select
-        aria-label="Filter"
+      <SelectField
+        label="Filter"
         v-model="filter"
-        @change="run(() => load(0), $event)"
-      >
-        <option value="">{{ t("全部状态", "All states", "全部狀態") }}</option>
-        <option
-          v-for="s in Object.keys(labels()).filter(
-            (k) => k === k.toUpperCase(),
-          )"
-          :key="s"
-          :value="s"
-        >
-          {{ text(s) }}
-        </option>
-      </select>
+        :options="[
+          { value: '', label: t('全部状态', 'All states', '全部狀態') },
+          ...Object.keys(labels())
+            .filter((k) => k === k.toUpperCase())
+            .map((value) => ({ value, label: text(value) })),
+        ]"
+        @change="run(() => load(0))"
+      />
       <button class="tonal" @click="run(() => load(page), $event)">
         <RefreshCw aria-hidden="true" />{{ t("刷新", "Refresh", "重新整理") }}
       </button>
