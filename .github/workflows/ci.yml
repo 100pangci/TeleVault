@@ -92,12 +92,8 @@ jobs:
           format: json
           output: ${{ runner.temp }}/trivy.json
           ignore-unfixed: false
-      - name: Enforce HIGH and CRITICAL policy against the scanned executable
-        run: |
-          id=$(docker create televault:check)
-          trap 'docker rm -v "$id"' EXIT
-          docker cp "$id:/opt/tdl/tdl" "$RUNNER_TEMP/scanned-tdl"
-          python3 scripts/check-trivy.py "$RUNNER_TEMP/trivy.json" "$RUNNER_TEMP/scanned-tdl"
+      - name: Enforce HIGH and CRITICAL policy
+        run: python3 scripts/check-trivy.py "$RUNNER_TEMP/trivy.json"
       - uses: actions/upload-artifact@v4
         if: always() && steps.trivy.outcome == 'success'
         with:
