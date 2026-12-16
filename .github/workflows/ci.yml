@@ -56,6 +56,8 @@ jobs:
           sed -e 's/Owner = 0/Owner = 1/' -e 's/Users = \[\]/Users = [1]/' config.example.toml > "$RUNNER_TEMP/test.toml"
           go run ./cmd/televault -config "$RUNNER_TEMP/test.toml" check
       - run: bash scripts/upstream.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
       - run: bash scripts/ci-webapi.sh
       - name: Build the OCI image
         run: |
@@ -83,7 +85,8 @@ jobs:
         run: bash tests/smoke/podman.sh televault:check
       - name: Check the config-file CLI
         run: docker run --rm --network none -v "$RUNNER_TEMP/test.toml:/etc/televault/config.toml:ro" televault:check check
-      - uses: aquasecurity/trivy-action@v0.36.0
+      - id: trivy
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: televault:check
           format: json
@@ -96,7 +99,7 @@ jobs:
           docker cp "$id:/opt/tdl/tdl" "$RUNNER_TEMP/scanned-tdl"
           python3 scripts/check-trivy.py "$RUNNER_TEMP/trivy.json" "$RUNNER_TEMP/scanned-tdl"
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && steps.trivy.outcome == 'success'
         with:
           name: trivy-report
           path: ${{ runner.temp }}/trivy.json

@@ -41,6 +41,9 @@ command -v jq >/dev/null 2>&1 || die "jq is required"
 
 api=https://api.github.com/repos
 headers=(-H 'Accept: application/vnd.github+json' -H 'User-Agent: televault-upstream')
+if [[ -n ${GH_TOKEN:-} ]]; then
+    headers+=(-H "Authorization: Bearer $GH_TOKEN")
+fi
 
 old_tdl=$(sed -n 's/^const supported = "\(.*\)"$/\1/p' internal/vault/tdl.go)
 old_v2rayn=$(sed -n 's/^ARG V2RAYN_VERSION=//p' deploy/v2rayn/Containerfile)

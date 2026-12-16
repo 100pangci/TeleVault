@@ -47,6 +47,8 @@ jobs:
         run: git checkout -- web/dist/placeholder
       - name: Verify and apply upstream updates
         run: bash scripts/upstream.sh --update
+        env:
+          GH_TOKEN: ${{ github.token }}
       - id: diff
         name: Detect updated pins
         run: |
