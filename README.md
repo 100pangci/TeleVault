@@ -1,35 +1,113 @@
 # TeleVault
 
-[简体中文](README.zh-CN.md) · [MPL-2.0](LICENSE) · [Third-party notices](THIRD_PARTY.md)
+[简体中文](README.zh-CN.md) · [Deployment](docs/deployment.md) · [Storage](docs/storage.md) · [WebUI screenshots](docs/webui/README.md) · [MPL-2.0](LICENSE) · [Third-party notices](THIRD_PARTY.md)
 
-TeleVault archives permitted Telegram media on Linux. A non-root container serves the embedded WebUI, runs the Bot and SQLite queue, and commits verified downloads. It includes the checksum-pinned official [tdl 0.20.4](https://github.com/iyear/tdl/releases/tag/v0.20.4) as a separate CLI. No host service, compilation, external downloader or application TOML is required. Only archive material you may lawfully save. Staging is not a backup.
+TeleVault archives Telegram media on a Linux NAS. Send a link to your private bot, forward a file as the owner, or paste a link into the WebUI. TeleVault downloads it to staging, verifies the archive copy with SHA-256 and records a receipt before cleaning up the staged file.
+
+**The archive disk does not have to stay mounted.** For example, download to an SSD while a VeraCrypt volume is locked. Unlock and mount the volume on the host later, review the pending files in Telegram or the WebUI, then approve the batch. For an always-on disk, use automatic archiving instead.
+
+Only archive material you have permission to save. TeleVault uses the signed-in account's access, skips protected messages and does not unlock volumes. Staging is not a backup.
+
+![TeleVault overview with download activity, storage and connections, using sample data](docs/webui/daily-overview-light.webp)
 
 ## Quick start
 
-Use Docker Compose or rootless Podman 5+ on Linux (`amd64` or `arm64`). Follow the [deployment guide](docs/deployment.md) for directory permissions, proxy credentials and exact startup commands.
+You need Linux (`amd64` or `arm64`), Docker Compose v2 or rootless Podman 5+, a Telegram user account, a bot created with [BotFather](https://t.me/BotFather), and a working proxy node or subscription. TeleVault requires both **v2rayN WebAPI and SOCKS5**; a SOCKS endpoint alone is not sufficient.
 
-- **Standalone:** run TeleVault and the independent v2rayN WebAPI 8.0.5 container. Only the proxy has an egress network.
-- **Existing proxy:** run TeleVault alone and attach the existing proxy to its internal network. Enter the WebAPI and SOCKS5 endpoints in the browser. Do not add host networking or an Internet route to TeleVault.
+The [application image](Containerfile) includes the Go service, embedded Vue WebUI, SQLite queue and checksum-verified official [tdl 0.20.4](https://github.com/iyear/tdl/releases/tag/v0.20.4) executable. [v2rayN WebAPI 8.0.5](deploy/v2rayn/Containerfile) runs separately. The normal WebUI deployment needs no compiler, host tdl installation or hand-written TOML.
 
-Map private data, staging and the archive parent to `/data`, `/staging` and `/archive`. Read the setup token from the first-start logs, open `http://NAS_IP:8086` and create the administrator password (12–256 characters). Set up the proxy and management key, sign into Telegram, configure the Bot token, owner and allowlist, choose staging limits and archive targets, run the checks and start the service.
+### Fresh install with Docker Compose
 
-## Storage and upgrades
+The [standalone stack](deploy/compose/compose.yaml) uses named volumes. If you want files in a particular NAS directory or use removable storage, choose [host directories](#host-directories-and-removable-disks) **before the first start**. For an existing installation, see [upgrades](#updates-and-compatibility) instead.
 
-| Strategy | Behaviour |
+The templates default to GHCR `:latest` and `:8.0.5`. These are **release** tags, not the tags published by pushes to `main`. The example explicitly selects the Docker Hub main builds for [TeleVault](https://hub.docker.com/r/ywpc05/televault/tags) and [v2rayN](https://hub.docker.com/r/ywpc05/televault-v2rayn/tags).
+
+```sh
+git clone https://github.com/100pangci/TeleVault.git
+cd TeleVault/deploy/compose
+
+# Run once. Generate a private management key without printing it or replacing an existing .env.
+(
+  set -eC
+  umask 077
+  key=$(openssl rand -hex 32)
+  printf '%s\n' \
+    'TELEVAULT_IMAGE=docker.io/ywpc05/televault:edge' \
+    'V2RAYN_IMAGE=docker.io/ywpc05/televault-v2rayn:edge' \
+    "V2RAYN_WEB_API_KEY=$key" > .env
+)
+```
+
+Keep `.env` private. You will need the same management key in the browser. The default listener is **`0.0.0.0:8086`**. Before starting, set `TELEVAULT_BIND=127.0.0.1` in `.env` for local access only, or set `TELEVAULT_PORT=8090` if 8086 is occupied. See [all Compose options](deploy/compose/.env.example).
+
+```sh
+# From deploy/compose, for the standalone named-volume setup
+docker compose --env-file .env -f compose.yaml up -d
+docker compose --env-file .env -f compose.yaml ps
+```
+
+| Compose service | Role | Network and storage |
+| --- | --- | --- |
+| `televault` | `serve`: WebUI, bot, queue, tdl and archiver | `televault-internal` only; no published ports. Read-only root filesystem, writable data, staging and archive volumes. |
+| `ui-forward` | Same image, `ui-forward` command | Ingress and internal networks. Forwards the published port only to `televault:8080`; no application data mounts. Read-only root filesystem. |
+| `v2rayn` | Separate proxy and management API | Internal and egress networks. Own persistent `/data` volume; root filesystem is not set read-only. Ports 5080 and 10808 are not published. |
+
+**Already running v2rayN?** Use [existing-proxy Compose](deploy/compose/compose.existing-proxy.yaml) **instead**. It still runs `televault` and `ui-forward`. Create the internal network and attach your proxy with alias `v2rayn` as shown in the [deployment guide](docs/deployment.md). Keep the proxy's outbound network. Only `TELEVAULT_IMAGE` is needed to select the app build in this mode.
+
+**Rootless Podman:** the [Quadlet guide](docs/deployment.md#rootless-podman-quadlet) uses user systemd and Podman's port forwarding, not `ui-forward`. The [installer](scripts/install-quadlet.sh) accepts `--image` for the app, `--archive` for a dedicated parent and `--with-proxy` for the optional proxy. When using `edge`, also set `Image=docker.io/ywpc05/televault-v2rayn:edge` in the installed `v2rayn.container` if using the bundled proxy, then run `systemctl --user daemon-reload` before starting. Compose `.env` settings do not configure Quadlet.
+
+### First login and test download
+
+1. In a private terminal, find the generated **one-time setup token** in `docker compose --env-file .env -f compose.yaml logs televault` or the Quadlet journal. Until setup completes it is also stored at `/data/setup-token`. Open `http://NAS_IP:8086` (adjust the port if changed) and create a 12–256 character administrator password. The setup token is **not** the proxy key or bot token. See [token recovery and secret-file setup](docs/deployment.md#administrator-setup-token).
+2. **Connect v2rayN:** save `http://v2rayn:5080`, `socks5://v2rayn:10808` and the management key. Import a subscription or load existing nodes, select a node and test it. Refreshing a subscription does not select a running node. TeleVault sets enabled subscriptions to a daily refresh via v2rayN's own scheduler, including on an existing instance.
+3. **Telegram:** sign in by QR code or phone, entering the verification code and two-step password if prompted. Save and identify the bot with its BotFather token. Under **Authorized users**, choose **Detect account**. The numeric Owner ID must match the signed-in user, not the bot, and must be included in the allowlist. Only add people you trust to submit links using this account's access.
+4. **Staging and Storage targets:** choose limits and the default target. A fresh database starts with `media` → `direct` → `/archive`. Change this **before submitting anything** if the disk is not permanent.
+5. Run **Environment checks**, then **Services → Start bot and scheduler**. Send `/start` in a private chat with the bot, then try a small permitted message link. Alternatively, submit one link in **Tasks**. For `mount_confirm`, approve the list when the volume is ready. Verify `COMPLETED` and the file at the destination, not just a 100% download indicator.
+
+## Storage and archive approval
+
+| Strategy | When TeleVault writes |
 | --- | --- |
-| `direct` | Permanent writable directory. Fresh installations default to `media → /archive`. |
-| `mount_auto` | Wait for a verified submount, matching device and filesystem type, and sufficient space. |
-| `mount_confirm` | Same checks plus the owner's private Bot approval or a WebUI decision. A refusal silences this mount cycle. |
+| `direct` | To a permanent writable directory at or below `/archive`. Does **not** wait for a disk. |
+| `mount_auto` | Automatically when the target itself is a verified writable submount with matching device and filesystem type, and sufficient space. |
+| `mount_confirm` | After the same checks, enough room for the full batch plus `MinFree`, and approval by the owner in private chat or an authenticated WebUI administrator. |
 
-Define multiple targets and select the default for new jobs. For removable disks map the **parent** with `rslave`, mount the disk on the host and configure e.g. `/archive/disk`. Never use `direct` for a directory that must wait for a disk. TeleVault neither mounts nor unlocks volumes. See [storage architecture, baselines and safety](docs/storage.md).
+Each job keeps its **target name**. Changing the default only affects new jobs. Removing a target leaves its jobs waiting; changing the path under the same name redirects pending files. Check partially archived batches before changing paths.
 
-**Upgrades:** stop and back up the old installation, then reuse its data and staging paths. Sessions, tasks, proxy settings and administrator credentials remain in place. Old jobs are not redirected automatically. Explicitly map their original target names in the WebUI before resuming writes.
+### Host directories and removable disks
 
-## Web interface and bot usage
+Use [the host override](deploy/compose/compose.host.yaml) with **both** Compose files on every invocation, e.g. `docker compose --env-file .env -f compose.yaml -f compose.host.yaml up -d` from `deploy/compose`. First create [dedicated writable directories](docs/deployment.md#docker-compose) and set these three variables in `.env`:
 
-The responsive console uses Material 3 Expressive-inspired styling, a compact live and lifetime dashboard, operation-first storage management, grouped navigation, and system/light/dark themes. See the [actual WebUI screenshots and design system](docs/webui/README.md).
+| Host variable | Container path | Contents |
+| --- | --- | --- |
+| `TELEVAULT_DATA_HOST` | `/data` | Private local state: SQLite, administrator and proxy settings, bot credentials, Telegram session, manifests, receipts and events. |
+| `TELEVAULT_STAGING_HOST` | `/staging` | Temporary downloads isolated by task ID. Keep separate from data and archive storage. |
+| `TELEVAULT_ARCHIVE_HOST` | `/archive` | Permanent destination or **parent** of dynamic mounts. The container can access the exposed tree, not just the configured target. |
 
-Private chats from allowed users only. Send up to ten links, one per line. History requires confirmation plus either an inclusive ID range (up to 10,000 IDs) or UTC dates (up to 31 calendar days). In `/history` a trailing number identifies a topic. Filters match filename extensions. Only the owner can manage nodes.
+For a removable or encrypted volume:
+
+1. Set `TELEVAULT_ARCHIVE_HOST=/srv/vault` for a dedicated parent. The override uses `rslave` to propagate host mount events. **Do not bind the removable disk itself**: a direct bind can keep the old filesystem attached after host unmount.
+2. Unlock and mount the disk at `/srv/vault/disk` on the host. Check propagation and the actual mount, not the empty directory beneath it:
+
+   ```sh
+   findmnt -T /srv/vault -o TARGET,PROPAGATION
+   findmnt -M /srv/vault/disk -o TARGET,MAJ:MIN,FSTYPE,OPTIONS
+   ```
+
+3. In **Storage targets**, set the container path `/archive/disk`, choose `mount_auto` or `mount_confirm`, and enter the mounted `MAJ:MIN` and `FSTYPE`. Compare with **Mount status**. A directory or same-filesystem bind is not sufficient. Device numbers may change or be reused, especially with device-mapper; verify the volume on the host before updating the baseline.
+
+The scheduler can start with a configured mount target offline. Files stay staged; TeleVault never falls back to the underlying directory. See [Linux propagation and mount checks](docs/storage.md).
+
+### What gets approved and saved
+
+- **Request vs. approval:** `/archive_all` or **Archive all** on the Tasks page schedules staged and waiting jobs and reopens deferred batches. It does **not** authorize a write. The owner's paginated Telegram card groups files by target. Approving that card or the corresponding WebUI request covers only the displayed batch on that mount. A changed mount identity or newly added files require fresh approval. Declining silences that mount until explicitly retried or remounted.
+- **Progress:** TeleVault moves the live card below newer messages and retires stale controls. After approval, one owner progress card per target shows copied bytes, verified files and completed tasks. It becomes a final summary only after all approved tasks finish.
+- **Layout:** `/staging/<task-id>/12345_678_clip.mp4` becomes `/archive/disk/12345_678_clip.mp4`, **not** a task-ID subdirectory. The staged name includes tdl's dialog ID, message ID and sanitized filename. An identical file can be reused after verification. A different file with the same name is preserved; the new copy gets a suffix such as `12345_678_clip (<task-id>).mp4`.
+- **Completion:** TeleVault verifies SHA-256, commits without overwriting and records the actual destination in `/data/receipts/`. Only after every file has a receipt recorded in SQLite does the task become `COMPLETED`. Cleanup rechecks the staged digest before deleting the copy.
+
+## Bot reference
+
+Only allowlisted **private chats** are accepted. Send up to ten message links, one per line. The following are separate examples; replace the channel, topic and message IDs with your own.
 
 ```text
 https://t.me/channel_name/123
@@ -37,75 +115,62 @@ https://t.me/c/123456789/42/567
 /album https://t.me/channel_name/123
 /history https://t.me/channel_name 100 200 mp4,mkv
 /history https://t.me/c/123456789/42 2026-01-01 2026-01-03 jpg
-/queue
-/pause TASK_ID
-/resume TASK_ID
-/cancel TASK_ID
-/storage
-/archive_all
-/flush
-/status
-/node
-/node NODE_ID
 ```
 
-For confirmation-required targets, staged files are grouped by target into one live Telegram message with paginated names. When new chat messages bury the card, TeleVault moves it to the bottom while retiring the old message. **Archive all** approves only the currently listed batch. After approval, the owner’s task cards are consolidated into a single bottom progress card for the target, showing copy bytes, verified files and completed tasks. The card becomes a permanent completion summary only when every approved task is complete. The owner command `/archive_all` (also available from Tasks in the WebUI) requests archiving for every staged/waiting job and reopens deferred batches; it does not bypass mount confirmation.
+- `/album` matches the anchor's media group within ten message IDs on either side. `/history` takes a channel/group or topic link, **inclusive** ID bounds (up to 10,000 IDs) or UTC dates (up to 31 calendar days), and an optional comma-separated extension filter. A trailing number in the history link is a **topic ID**. Confirm the download separately from any later archive approval.
+- The signed-in owner may send or forward documents, video, animations, audio, voice notes, video notes and photos. tdl matches the owner's outgoing message in the bot conversation by bot identity, timestamp, caption and available media metadata. It does not download via Bot API or reuse Bot API message IDs as MTProto IDs. If the match is ambiguous, resend separately or use the original message link.
 
-The logged-in owner can send or forward documents, videos, audio and photos. The service never fetches media via Bot API. tdl exports the owner's conversation with the bot. Matching checks the bot identity, direction, timestamp, caption, type and available name and size. Ambiguous matches are rejected. Resend separately or submit the original link. Bot API message IDs are not reused as MTProto IDs. Albums use the group ID within ten message IDs either side of the anchor.
+| Commands | Action |
+| --- | --- |
+| `/start`, `/help`, `/settings`, `/language zh-hans` | Help and language. `/lang` also accepts `zh-hant` and `en`. |
+| `/queue`, `/tasks FAILED,PAUSED`, `/task TASK_ID` | List your tasks, optionally filtered by state, or inspect one. |
+| `/confirm TASK_ID` | Release a history request from `CONFIRM` for download. **Not** mount approval. |
+| `/pause TASK_ID`, `/resume TASK_ID`, `/cancel TASK_ID` | Control a download. Pausing or cancelling does not delete staged data. |
+| `/retry TASK_ID`, `/clean TASK_ID [TASK_ID...]` | Retry a failed/cancelled task, or explicitly delete selected failed/cancelled tasks' staging files. |
+| `/status`, `/storage`, `/flush` | Check proxy and staging, inspect targets, or bring forward the next check for waiting jobs. |
+| `/archive TASK_ID`, `/archive_all` | Request archiving for one job or, **owner only**, all staged/waiting jobs. |
+| `/node`, `/node NODE_ID` | **Owner only:** list nodes or switch and recheck the proxy. |
+
+## Operations and troubleshooting
+
+The responsive [WebUI](docs/webui/README.md) supports English, Simplified and Traditional Chinese, and system/light/dark themes. **About TeleVault** shows the running revision, version, platform, Go runtime and bundled license notices without requiring Internet access.
+
+| Symptom | What to check |
+| --- | --- |
+| WebUI works, bot silent | Starting phone/QR login, signing out locally or stopping services disables the bot and scheduler. Cancelling login does not re-enable them. Verify the account and allowlist, rerun checks and start services. Look for `proxy_online` and `bot_ready` in **System logs**. |
+| `proxy_offline` | Check the WebAPI key, running node, routing and SOCKS port in the WebUI. TeleVault verifies Telegram connectivity through SOCKS5. Failed checks interrupt downloads and put them back in the queue; there is no direct fallback. [Proxy details](docs/proxy.md). |
+| Sending a link returns an existing task | TeleVault reuses the same user's matching request for the same target name, even if it already completed. Failed and cancelled jobs are excluded from this check. |
+| `RETRY_WAIT` or insufficient staging space | Defaults: 50 GiB staging limit, 5 GiB free reserve, `Limit=2` parallel files and `Threads=4` per file. A known batch larger than the limit fails; temporary space pressure retries. |
+| `STAGED` or `WAITING_FOR_VOLUME` | Check the target name, mount, device, filesystem, permissions and free space. Reason `confirm` means awaiting approval; `declined` means deferred. Waiting jobs retry after about 10 seconds. `/flush` advances the check; it cannot approve a batch. |
+| Progress changes after restart | One tdl process owns the namespace at a time. Jobs reuse their saved manifest with `--restart --skip-same`; partial files restart from the beginning. Speed is sampled from file sizes, not network traffic. Unknown totals have no ETA. |
+
+**Capacity fields** convert exactly between B, KiB, MiB, GiB and TiB. Existing values above JavaScript's safe integer range display exactly but must be reduced before saving edits.
+
+**Optional CLI:** `televault -config PATH check` validates a TOML file, not a running deployment. Set `Owner` and `Users` in a private copy of [config.example.toml](config.example.toml) first. `health`, `nodes` and `switch NODE_ID` use that configuration and its proxy credential file, not the WebUI's `/data/management.json`. For a WebUI-only install, use **Environment checks** instead.
+
+**Overview** counts staged files and verified receipts from retained SQLite records, including cleaned files, with a 30-second cache. **System logs** supports filtering, search, live follow and JSONL export. It keeps up to five 2 MiB segments under `/data/logs/` and excludes raw subprocess output, filenames, subscription URLs and credentials. Container startup logs are separate and can contain the setup token.
 
 ## Security
 
-- The UI defaults to LAN port 8086. For local-only access set `TELEVAULT_BIND=127.0.0.1`. Never publish the management API or SOCKS ports.
-- For DNS names, set `TELEVAULT_UI_HOST` to a comma-separated list of trusted names; preserve the original Host at the reverse proxy. This protects against DNS rebinding.
-- To serve HTTPS directly, mount the certificate and key read-only and set `TV_TLS_CERT` and `TV_TLS_KEY`; both files must be readable by UID 10001.
-- Keep SELinux enforcing. Use `:z`/`:Z` labels on mounts and inspect AVCs, labels and UID mapping instead of disabling protections.
-- Keep the proxy on the internal network. Do not add host networking.
-- Keep credentials out of command arguments, Git and logs. The web interface stores the bot token and proxy management key under `/data`; protect that directory and its backups.
+- Keep the WebUI off the public Internet. IP literals and `localhost` work by default. For DNS names, list trusted hosts separated by commas in `TELEVAULT_UI_HOST` (Compose) or `TV_HOST` (Quadlet). Preserve the original `Host` at the reverse proxy. For direct HTTPS, mount the certificate and key read-only and set `TV_TLS_CERT` and `TV_TLS_KEY` on the app container.
+- Keep the app on its internal network. Do not use host networking or publish the proxy ports. Protect `.env`, `/data`, proxy data and their backups. Never commit credentials or paste startup logs into issues.
+- Standard Docker bind mounts must be writable by UID/GID `10001:10001`. For rootless Podman Compose set `TELEVAULT_USERNS_MODE=keep-id:uid=10001,gid=10001`. Use Quadlet if your Compose provider cannot deliver environment-backed secrets with the required ownership.
+- Keep SELinux enforcing. The host override and Quadlet use `:Z`/`:z` on **dedicated** directories. Never recursively relabel `/mnt`, a home directory or unrelated disks. Check UID mappings, parent traversal and the newly mounted filesystem's label separately. Do not grant mount privileges.
 
 ## Updates and compatibility
 
-- Stable `v*` releases publish version, `latest` and `sha-<full commit>` tags to GHCR and, when `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` are configured as Actions secrets, Docker Hub. Main builds use `edge` and SHA tags. See [release configuration](docs/deployment.md#release--发布).
-- Upstream pins: `.github/workflows/upstream.yml` runs weekly. `scripts/upstream.sh --update` downloads the latest tdl release, verifies the published checksums, runs the signed-off CLI contract, verifies the v2rayN bundle and build metadata, and updates the pins. The workflow then runs the full test suite and the real WebAPI integration test before opening a pull request. Provide an `UPSTREAM_TOKEN` secret, set `UPSTREAM_AUTO_MERGE=true` as a repository variable and enable repository auto-merge to merge automatically after checks pass.
-- Before a manual upgrade, stop services and back up data (database, session, management settings), staging, receipts, configuration and the proxy volume. Review upstream CLI and WebAPI changes. Do not reuse a former Python database.
+1. Stop writers and back up data (including sessions and receipts), staging, archives, configuration and the proxy volume. Keep the same paths, ownership, namespace, `.env` and Compose file set. **Do not run `down -v`.**
+2. For the standalone named-volume example, run the following from `deploy/compose`. If using host paths, append `-f compose.host.yaml` after the base file in **every** command. Recreate both app services together so the forwarder does not retain an old image.
 
-## Recovery and maintenance
+   ```sh
+   docker compose --env-file .env -f compose.yaml pull
+   docker compose --env-file .env -f compose.yaml up -d --force-recreate
+   ```
 
-- `Limit` and `Threads` control tdl parallel files and threads per file. One process at a time owns the namespace. Progress samples file sizes; preallocation, retries and parallel writes can affect estimates. Unknown totals have no ETA.
-- In tdl 0.20.4, `--continue` restores logical completed positions and the fingerprint excludes the directory. TeleVault pins a message manifest and uses isolated task directories with `--restart --skip-same`. Partial files restart from scratch. Pause and cancellation retain data. Use the task details to clean staging for a selected failed or cancelled task.
-- `STAGED` is not final. Unavailable volumes retry after about ten seconds or via `/flush`. Only persisted receipts for every file allow `COMPLETED`, followed by digest-checked cleanup. Proxy outages interrupt and requeue downloads and disconnect the bot.
-- Before upgrades, stop services and back up data, staging, receipts, settings and the proxy volume.
+3. Verify the revision in **About**, service status and storage targets. For legacy queues, explicitly map missing target names before resuming writes. Old nested receipts remain valid; existing archives are not moved. Do not reuse the former Python database. See [migration notes](docs/storage.md#upgrade--升级).
+
+[Image publishing](.github/workflows/ci.yml) targets GHCR and optionally Docker Hub. `main` publishes `edge` and `sha-<full TeleVault commit>` for both images. A `v*` tag publishes the app's release tag and the proxy's upstream version; stable tags also publish `latest`. Pin a verified digest for reproducible deployments. The proxy image's OCI revision identifies **v2rayN**, not TeleVault. See [release configuration](docs/deployment.md#release--发布).
 
 ## Validation
 
-See [automated and live acceptance checks](docs/acceptance.md).
-
-**First-time administrator:** enter the one-time setup token shown in the first
-startup logs when creating the administrator. See the setup-token section in
-[deployment](docs/deployment.md) for secret-file and recovery instructions.
-Protect the token and logs as credentials.
-
-### WebUI observability
-
-The overview shows lifetime downloaded and archived bytes and file counts. These
-are derived from committed `files` rows and verified archive receipts, including
-cleaned historical files, rather than network traffic. Totals refresh at most
-every 30 seconds; data that predates retained database records cannot be recovered.
-
-The **System logs** page offers level/module/time filters, event-code/English
-message/task-ID search, cursor-based history and live following, and JSONL export.
-The management service writes an allowlisted event catalog to `/data/logs/`:
-up to five 2 MiB segments (10 MiB total). Events survive container restarts.
-These logs intentionally exclude raw child output, credentials, subscription URLs,
-file names and initialization tokens. Existing container logs are unchanged.
-Both event queries and exports require an authenticated administrator and the
-existing Host/CSRF checks. No extra service, socket mount, runtime or network access
-is required. Preserve the data directory when migrating or backing up the service.
-
-Capacity fields can be edited in B/KiB/MiB/GiB/TiB without rounding their byte
-values. Values outside JavaScript's safe integer range are displayed exactly
-but must be reduced to the supported editing range before saving through the UI.
-
-
-The **About TeleVault** page presents the executable's real version, source revision,
-Go runtime and platform, copyable build information, source links and locally bundled
-WebUI license notices. It works offline and does not change setup progress.
+See [automated checks and live acceptance](docs/acceptance.md) for Go, Playwright, Compose, real Linux mounts and proxy integration tests. Use disposable storage, not a production NAS. The [weekly upstream workflow](.github/workflows/upstream.yml) uses [`scripts/upstream.sh --update`](scripts/upstream.sh) to verify changed upstream pins and propose tested updates. Automatic merging requires repository auto-merge, `UPSTREAM_AUTO_MERGE=true` and an appropriate `UPSTREAM_TOKEN`.
