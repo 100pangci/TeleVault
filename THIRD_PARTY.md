@@ -9,7 +9,7 @@ The pins below correspond to `go.mod`, pinned binary releases and the
 following source trees. Tagged releases also attach `tdl-source.tar.gz` and
 `v2rayn-source.tar.gz` with hashes in `SHA256SUMS`:
 
-- tdl v0.20.4-televault.3: <https://github.com/100pangci/tdl/tree/v0.20.4-televault.3>
+- tdl v0.20.4-televault.4: <https://github.com/100pangci/tdl/tree/v0.20.4-televault.4>
 - v2rayN 8.0.5 at revision `c564ea0a83ef83833766a1245f1ea771342332bf`:
   <https://github.com/2dust/v2rayN/tree/c564ea0a83ef83833766a1245f1ea771342332bf>
 
@@ -71,7 +71,7 @@ Build-only tooling includes Node.js 24, TypeScript, Vite, Vue tooling and the
 Playwright test browser. It is present only in the builder stages and is not
 included in the published runtime image.
 
-## tdl 0.20.4-televault.3 (bundled in the main image)
+## tdl 0.20.4-televault.4 (bundled in the main image)
 
 - License: **GNU Affero General Public License, version 3 (AGPL-3.0)**. The
   upstream `LICENSE` is the full AGPL v3 text and the upstream README states
@@ -85,12 +85,12 @@ included in the published runtime image.
   separate process over its documented CLI.
 - Architecture pins:
   - amd64 `tdl_Linux_64bit.tar.gz`:
-    `d2ac2a7a59453b5a2082338d0e50fe7c47f0a1da0589d2670b704bac1311b45b`
+    `2f9b5ad154296b40d3a0bcfb3c40c83b0854f5d2076b12b39d86459aacad1539`
   - arm64 `tdl_Linux_arm64.tar.gz`:
-    `2839b41f9eed138f1edbd5d93bf27a7b785d5743100da52182f14cd657025dbc`
+    `b6a6029597219e4ce4c9981dbeeabce71bdd94926c86b2caf31f3ea2439f21f6`
 - Source offer: `/licenses/tdl/SOURCE` records the exact fork tag, release
   URL, artifact name and SHA-256. Corresponding source for the pinned release
-  is published at <https://github.com/100pangci/tdl/tree/v0.20.4-televault.3>. Anyone who
+  is published at <https://github.com/100pangci/tdl/tree/v0.20.4-televault.4>. Anyone who
   redistributes the image or a modified tdl must preserve the AGPL license and
   source offer and comply with AGPL-3.0, including its network-use provisions
   where they apply.

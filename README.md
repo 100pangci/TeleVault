@@ -14,7 +14,7 @@ Only archive material you have permission to save. TeleVault uses the signed-in 
 
 You need Linux (`amd64` or `arm64`), Docker Compose v2 or rootless Podman 5+, a Telegram user account, a bot created with [BotFather](https://t.me/BotFather), and a working proxy node or subscription. TeleVault requires both **v2rayN WebAPI and SOCKS5**; a SOCKS endpoint alone is not sufficient.
 
-The [application image](Containerfile) includes the Go service, embedded Vue WebUI, SQLite queue and checksum-verified temporary security build of [tdl 0.20.4-televault.3](https://github.com/100pangci/tdl/releases/tag/v0.20.4-televault.3) executable. [v2rayN WebAPI 8.0.5](deploy/v2rayn/Containerfile) runs separately. The normal WebUI deployment needs no compiler, host tdl installation or hand-written TOML.
+The [application image](Containerfile) includes the Go service, embedded Vue WebUI, SQLite queue and checksum-verified temporary security build of [tdl 0.20.4-televault.4](https://github.com/100pangci/tdl/releases/tag/v0.20.4-televault.4) executable. [v2rayN WebAPI 8.0.5](deploy/v2rayn/Containerfile) runs separately. The normal WebUI deployment needs no compiler, host tdl installation or hand-written TOML.
 
 ### Fresh install with Docker Compose
 

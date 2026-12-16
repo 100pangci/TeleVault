@@ -15,9 +15,9 @@ RUN npm run build && test -f dist/index.html && test -f dist/licenses.md
 # image never mounts or installs an external tdl at runtime.
 FROM --platform=$BUILDPLATFORM alpine:3.22 AS tdl
 ARG TARGETARCH
-ARG TDL_VERSION=0.20.4-televault.3
-ARG TDL_SHA256_AMD64=d2ac2a7a59453b5a2082338d0e50fe7c47f0a1da0589d2670b704bac1311b45b
-ARG TDL_SHA256_ARM64=2839b41f9eed138f1edbd5d93bf27a7b785d5743100da52182f14cd657025dbc
+ARG TDL_VERSION=0.20.4-televault.4
+ARG TDL_SHA256_AMD64=2f9b5ad154296b40d3a0bcfb3c40c83b0854f5d2076b12b39d86459aacad1539
+ARG TDL_SHA256_ARM64=b6a6029597219e4ce4c9981dbeeabce71bdd94926c86b2caf31f3ea2439f21f6
 RUN apk add --no-cache ca-certificates curl tar \
     && set -eu; \
        case "$TARGETARCH" in \
