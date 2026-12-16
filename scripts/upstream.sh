@@ -96,16 +96,18 @@ new_v2rayn_tag=$(latest_tag 2dust/v2rayN v2rayN-linux-64-WebAPI.zip "$old_v2rayn
 [[ $new_tdl_tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "unexpected tdl tag"
 [[ $new_v2rayn_tag =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "unexpected WebAPI tag"
 
+# Track official releases without replacing the temporary security rebuild.
+base_tdl=${old_tdl%-televault.*}
+if [ "$new_tdl_tag" != "v$base_tdl" ]; then
+    printf '::warning::Review iyear/tdl %s for a return to upstream. Verify CLI compatibility and Trivy before switching from %s.\n' "$new_tdl_tag" "$old_tdl"
+fi
+
 if [ "$mode" = check ]; then
-    if [ "$new_tdl_tag" != "v$old_tdl" ]; then
-        printf '::warning::Review upstream iyear/tdl %s (current %s); run scripts/upstream.sh --update after compatibility tests.\n' \
-            "$new_tdl_tag" "v$old_tdl"
-    fi
     if [ "$new_v2rayn_tag" != "$old_v2rayn" ]; then
         printf '::warning::Review upstream 2dust/v2rayN %s (current %s); run scripts/upstream.sh --update after compatibility tests.\n' \
             "$new_v2rayn_tag" "$old_v2rayn"
     fi
-    if [ "$new_tdl_tag" = "v$old_tdl" ] && [ "$new_v2rayn_tag" = "$old_v2rayn" ]; then
+    if [ "$new_tdl_tag" = "v$base_tdl" ] && [ "$new_v2rayn_tag" = "$old_v2rayn" ]; then
         printf 'upstream: pins are current (tdl %s, v2rayN %s)\n' "$old_tdl" "$old_v2rayn"
     fi
     exit 0
@@ -129,7 +131,7 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/televault-upstream.XXXXXX") ||
 trap 'rm -rf -- "$tmp"' EXIT HUP INT TERM
 changed=0
 
-if [ "$new_tdl_tag" != "v$old_tdl" ]; then
+if [[ $old_tdl != *-televault.* && $new_tdl_tag != "v$old_tdl" ]]; then
     new_tdl=${new_tdl_tag#v}
     old_tdl_sha64=$(sed -n 's/^ARG TDL_SHA256_AMD64=//p' Containerfile)
     old_tdl_shaarm=$(sed -n 's/^ARG TDL_SHA256_ARM64=//p' Containerfile)
@@ -245,6 +247,6 @@ if [ "$new_v2rayn_tag" != "$old_v2rayn" ]; then
     changed=1
 fi
 
-if [ "$changed" -eq 0 ]; then
+if [ "$changed" -eq 0 ] && [ "$new_tdl_tag" = "v$base_tdl" ]; then
     printf 'upstream: pins are current (tdl %s, v2rayN %s)\n' "$old_tdl" "$old_v2rayn"
 fi

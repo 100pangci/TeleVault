@@ -5,11 +5,11 @@ TeleVault itself is licensed under the Mozilla Public License 2.0; see
 in the TeleVault container image, the components distributed in the separate
 v2rayN container image, and the build-only tooling that is not shipped.
 
-The pins below correspond to `go.mod`, official binary releases and the
+The pins below correspond to `go.mod`, pinned binary releases and the
 following source trees. Tagged releases also attach `tdl-source.tar.gz` and
 `v2rayn-source.tar.gz` with hashes in `SHA256SUMS`:
 
-- tdl v0.20.4: <https://github.com/iyear/tdl/tree/v0.20.4>
+- tdl v0.20.4-televault.3: <https://github.com/100pangci/tdl/tree/v0.20.4-televault.3>
 - v2rayN 8.0.5 at revision `c564ea0a83ef83833766a1245f1ea771342332bf`:
   <https://github.com/2dust/v2rayN/tree/c564ea0a83ef83833766a1245f1ea771342332bf>
 
@@ -17,7 +17,7 @@ following source trees. Tagged releases also attach `tdl-source.tar.gz` and
 
 | Image | Contents | License artifacts |
 | --- | --- | --- |
-| `televault` (main) | Statically linked Go executable, embedded Vue web interface, official tdl release binary | `/licenses/LICENSE`, `/licenses/THIRD_PARTY.md`, `/licenses/SOURCE`, `/licenses/go/`, `/licenses/webui/licenses.md`, `/licenses/tdl/LICENSE`, `/licenses/tdl/SOURCE` |
+| `televault` (main) | Statically linked Go executable, embedded Vue web interface, tdl security rebuild | `/licenses/LICENSE`, `/licenses/THIRD_PARTY.md`, `/licenses/SOURCE`, `/licenses/go/`, `/licenses/webui/licenses.md`, `/licenses/tdl/LICENSE`, `/licenses/tdl/SOURCE` |
 | `televault-v2rayn` | Official upstream v2rayN WebAPI release bundle and a small entrypoint | `/licenses/v2rayn/LICENSE`, `/licenses/v2rayn/SOURCE`; Debian license texts remain under `/usr/share/common-licenses` |
 
 The main image does not contain v2rayN. The v2rayN image does not contain
@@ -71,26 +71,26 @@ Build-only tooling includes Node.js 24, TypeScript, Vite, Vue tooling and the
 Playwright test browser. It is present only in the builder stages and is not
 included in the published runtime image.
 
-## tdl 0.20.4 (bundled in the main image)
+## tdl 0.20.4-televault.3 (bundled in the main image)
 
 - License: **GNU Affero General Public License, version 3 (AGPL-3.0)**. The
   upstream `LICENSE` is the full AGPL v3 text and the upstream README states
   "AGPL-3.0 License".
 - Copyright/upstream: the `iyear/tdl` project,
   <https://github.com/iyear/tdl>.
-- Distribution: the official Linux release binary is downloaded during the
+- Distribution: the temporary TeleVault Linux rebuild is downloaded during the
   image build, verified against the release SHA-256, and installed unmodified
   at `/opt/tdl/tdl`. The image does not use an external tdl mount.
   `internal/vault/tdl.go` pins the compatible version and invokes tdl as a
   separate process over its documented CLI.
 - Architecture pins:
   - amd64 `tdl_Linux_64bit.tar.gz`:
-    `be251adca3ff96c14fd0417f179e9ff119b8073ed3b3c0ac6fe43ec05ebbda77`
+    `d2ac2a7a59453b5a2082338d0e50fe7c47f0a1da0589d2670b704bac1311b45b`
   - arm64 `tdl_Linux_arm64.tar.gz`:
-    `d51f9f5d018a5dde6e208dbf27f61439aec30fc61b349e1363af5a3a576ec357`
-- Source offer: `/licenses/tdl/SOURCE` records the exact upstream tag, release
+    `2839b41f9eed138f1edbd5d93bf27a7b785d5743100da52182f14cd657025dbc`
+- Source offer: `/licenses/tdl/SOURCE` records the exact fork tag, release
   URL, artifact name and SHA-256. Corresponding source for the pinned release
-  is published at <https://github.com/iyear/tdl/tree/v0.20.4>. Anyone who
+  is published at <https://github.com/100pangci/tdl/tree/v0.20.4-televault.3>. Anyone who
   redistributes the image or a modified tdl must preserve the AGPL license and
   source offer and comply with AGPL-3.0, including its network-use provisions
   where they apply.

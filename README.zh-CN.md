@@ -14,7 +14,7 @@ TeleVault 是面向 Linux NAS 的 Telegram 媒体归档服务。你可以私聊 
 
 需要 Linux（`amd64` 或 `arm64`）、Docker Compose v2 或 Rootless Podman 5+、一个 Telegram 用户账号、一个通过 [BotFather](https://t.me/BotFather) 创建的 Bot，以及可用的代理节点或订阅。TeleVault 需要同时访问 **v2rayN WebAPI 和 SOCKS5**，只有 SOCKS 端口不够。
 
-[主镜像](Containerfile)包含 Go 服务、内嵌 Vue WebUI、SQLite 队列和经过校验的官方 [tdl 0.20.4](https://github.com/iyear/tdl/releases/tag/v0.20.4) 独立程序。[v2rayN WebAPI 8.0.5](deploy/v2rayn/Containerfile) 单独运行。通过网页配置时，无需编译、在宿主机安装 tdl 或手写 TOML。
+[主镜像](Containerfile)包含 Go 服务、内嵌 Vue WebUI、SQLite 队列和经过校验的临时安全修复版 [tdl 0.20.4-televault.3](https://github.com/100pangci/tdl/releases/tag/v0.20.4-televault.3) 独立程序。[v2rayN WebAPI 8.0.5](deploy/v2rayn/Containerfile) 单独运行。通过网页配置时，无需编译、在宿主机安装 tdl 或手写 TOML。
 
 ### 全新部署：Docker Compose
 

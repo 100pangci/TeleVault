@@ -58,7 +58,7 @@ for path in data staging archive; do
         fail "/$path is not owned by 10001:10001 in the image"
 done
 
-# 3. The pinned official tdl binary and its license are baked into the image.
+# 3. The pinned tdl binary and its license are baked into the image.
 pinned_tdl=$(sed -n 's/^ARG TDL_VERSION=//p' Containerfile)
 [[ -n $pinned_tdl ]] || fail "cannot read the tdl pin from Containerfile"
 tdl_full=$("$engine" run --rm --network none --entrypoint /opt/tdl/tdl "$image" version)
@@ -70,7 +70,7 @@ tdl_version=${tdl_full%%$'\n'*}
 "$engine" rm -v "$container" >/dev/null
 container=
 grep -q 'AFFERO GENERAL PUBLIC LICENSE' "$tmp/tdl-LICENSE" || fail "tdl AGPL text is missing"
-grep -q 'github.com/iyear/tdl' "$tmp/tdl-SOURCE" || fail "tdl source offer is missing"
+grep -Fq "github.com/100pangci/tdl/tree/v$pinned_tdl" "$tmp/tdl-SOURCE" || fail "tdl source offer is missing"
 
 # 4. Run the zero-config server with a read-only root filesystem.
 name=$("$engine" run -d --read-only \

@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-const supported = "0.20.4"
+const supported = "0.20.4-televault.3"
 
 func (c Config) Version(ctx context.Context) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
