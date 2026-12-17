@@ -1,6 +1,14 @@
 # TeleVault
 
-[简体中文](README.zh-CN.md) · [Deployment](docs/deployment.md) · [Storage](docs/storage.md) · [WebUI screenshots](docs/webui/README.md) · [MPL-2.0](LICENSE) · [Third-party notices](THIRD_PARTY.md)
+<a name="project-top"></a>
+
+<p align="center"><img src=".github/readme-banner.svg" width="100%" alt="Self-hosted / Telegram — From chat to archive"></p>
+
+<p align="center"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
+
+<p align="center"><a href="#guide-1">Quick start</a> &nbsp; · &nbsp; <a href="#guide-2">Storage and archive approval</a> &nbsp; · &nbsp; <a href="#guide-5">Security</a></p>
+
+[Deployment](docs/deployment.md) · [Storage](docs/storage.md) · [WebUI screenshots](docs/webui/README.md) · [MPL-2.0](LICENSE) · [Third-party notices](THIRD_PARTY.md)
 
 TeleVault archives Telegram media on a Linux NAS. Send a link to your private bot, forward a file as the owner, or paste a link into the WebUI. TeleVault downloads it to staging, verifies the archive copy with SHA-256 and records a receipt before cleaning up the staged file.
 
@@ -9,6 +17,8 @@ TeleVault archives Telegram media on a Linux NAS. Send a link to your private bo
 Only archive material you have permission to save. TeleVault uses the signed-in account's access, skips protected messages and does not unlock volumes. Staging is not a backup.
 
 ![TeleVault overview with download activity, storage and connections, using sample data](docs/webui/daily-overview-light.webp)
+
+<a name="guide-1"></a>
 
 ## Quick start
 
@@ -63,6 +73,8 @@ docker compose --env-file .env -f compose.yaml ps
 3. **Telegram:** sign in by QR code or phone, entering the verification code and two-step password if prompted. Save and identify the bot with its BotFather token. Under **Authorized users**, choose **Detect account**. The numeric Owner ID must match the signed-in user, not the bot, and must be included in the allowlist. Only add people you trust to submit links using this account's access.
 4. **Staging and Storage targets:** choose limits and the default target. A fresh database starts with `media` → `direct` → `/archive`. Change this **before submitting anything** if the disk is not permanent.
 5. Run **Environment checks**, then **Services → Start bot and scheduler**. Send `/start` in a private chat with the bot, then try a small permitted message link. Alternatively, submit one link in **Tasks**. For `mount_confirm`, approve the list when the volume is ready. Verify `COMPLETED` and the file at the destination, not just a 100% download indicator.
+
+<a name="guide-2"></a>
 
 ## Storage and archive approval
 
@@ -150,6 +162,8 @@ The responsive [WebUI](docs/webui/README.md) supports English, Simplified and Tr
 
 **Overview** counts staged files and verified receipts from retained SQLite records, including cleaned files, with a 30-second cache. **System logs** supports filtering, search, live follow and JSONL export. It keeps up to five 2 MiB segments under `/data/logs/` and excludes raw subprocess output, filenames, subscription URLs and credentials. Container startup logs are separate and can contain the setup token.
 
+<a name="guide-5"></a>
+
 ## Security
 
 - Keep the WebUI off the public Internet. IP literals and `localhost` work by default. For DNS names, list trusted hosts separated by commas in `TELEVAULT_UI_HOST` (Compose) or `TV_HOST` (Quadlet). Preserve the original `Host` at the reverse proxy. For direct HTTPS, mount the certificate and key read-only and set `TV_TLS_CERT` and `TV_TLS_KEY` on the app container.
@@ -174,3 +188,7 @@ The responsive [WebUI](docs/webui/README.md) supports English, Simplified and Tr
 ## Validation
 
 See [automated checks and live acceptance](docs/acceptance.md) for Go, Playwright, Compose, real Linux mounts and proxy integration tests. Use disposable storage, not a production NAS. The [weekly upstream workflow](.github/workflows/upstream.yml) uses [`scripts/upstream.sh --update`](scripts/upstream.sh) to verify changed upstream pins and propose tested updates. Automatic merging requires repository auto-merge, `UPSTREAM_AUTO_MERGE=true` and an appropriate `UPSTREAM_TOKEN`.
+
+---
+
+<p align="center"><a href="https://github.com/100pangci">100pangci</a> &nbsp; · &nbsp; <a href="#project-top">↑ TeleVault</a></p>

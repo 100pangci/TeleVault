@@ -1,6 +1,14 @@
 # TeleVault
 
-[English](README.md) · [部署教程](docs/deployment.md) · [存储架构](docs/storage.md) · [WebUI 截图](docs/webui/README.md) · [MPL-2.0](LICENSE) · [第三方声明](THIRD_PARTY.md)
+<a name="project-top"></a>
+
+<p align="center"><img src=".github/readme-banner.svg" width="100%" alt="Self-hosted / Telegram — From chat to archive"></p>
+
+<p align="center"><a href="README.md">English</a> · <strong>简体中文</strong></p>
+
+<p align="center"><a href="#guide-1">快速开始</a> &nbsp; · &nbsp; <a href="#guide-2">存储与归档审批</a> &nbsp; · &nbsp; <a href="#guide-5">安全</a></p>
+
+[部署教程](docs/deployment.md) · [存储架构](docs/storage.md) · [WebUI 截图](docs/webui/README.md) · [MPL-2.0](LICENSE) · [第三方声明](THIRD_PARTY.md)
 
 TeleVault 是面向 Linux NAS 的 Telegram 媒体归档服务。你可以私聊 Bot 发送消息链接，以主账号直接转发文件，或在 WebUI 粘贴链接。TeleVault 先下载到暂存区，再把文件写入归档目标，校验 SHA-256 并记录回执，最后清理暂存副本。
 
@@ -9,6 +17,8 @@ TeleVault 是面向 Linux NAS 的 Telegram 媒体归档服务。你可以私聊 
 请只归档你有权保存的内容。TeleVault 使用已登录账号的访问权限，跳过受保护的消息，不负责解锁卷。暂存不等于备份。
 
 ![TeleVault 中文概览，展示下载、存储和连接状态，使用示例数据](docs/webui/overview-zh-CN.webp)
+
+<a name="guide-1"></a>
 
 ## 快速开始
 
@@ -63,6 +73,8 @@ docker compose --env-file .env -f compose.yaml ps
 3. **登录 Telegram**：扫码或使用手机号登录，按提示填写验证码和两步验证密码。用 BotFather 提供的令牌「保存并检测身份」。在「授权用户」中点击「检测主账号」。Owner ID 必须是当前登录用户的数字 ID，不是 Bot ID，且必须在授权列表内。授权用户提交的链接会使用主账号的访问权限下载，请只添加可信用户。
 4. **暂存空间与存储目标**：设置容量限制和默认目标。全新数据库默认使用 `media` → `direct` → `/archive`。若不是常驻磁盘，请在**提交任何任务之前**改为挂载策略。
 5. 运行「环境检查」，再到「服务管理」点击「启动 Bot 和下载调度器」。私聊 Bot 发送 `/start`，再发一条有权保存的小文件链接；也可以在「下载任务」页面提交一条链接。使用 `mount_confirm` 时，等卷就绪后批准清单。确认任务变为 `COMPLETED`，并在目标目录核对实档，不能只看下载进度达到 100%。
+
+<a name="guide-2"></a>
 
 ## 存储与归档审批
 
@@ -150,6 +162,8 @@ https://t.me/c/123456789/42/567
 
 「概览」按 SQLite 保留的暂存文件记录和已验证回执统计累计下载、归档数量与容量，包括已清理的记录，缓存 30 秒。「系统日志」支持筛选、搜索、实时跟踪和 JSONL 导出，在 `/data/logs/` 下最多保留 5 个 2 MiB 的文件，不记录子进程原始输出、文件名、订阅链接或凭据。容器启动日志与此分开，可能包含初始化令牌。
 
+<a name="guide-5"></a>
+
 ## 安全
 
 - 不要将 WebUI 直接暴露到公网。默认允许 IP 地址和 `localhost`。使用域名时，在 `TELEVAULT_UI_HOST`（Compose）或 `TV_HOST`（Quadlet）中填写可信域名，多个域名用逗号分隔。反向代理需保留原始 `Host`。直接提供 HTTPS 时，只读挂载证书和私钥，并在主容器设置 `TV_TLS_CERT`、`TV_TLS_KEY`。
@@ -174,3 +188,7 @@ https://t.me/c/123456789/42/567
 ## 验证
 
 [自动化检查与实机验收](docs/acceptance.md)涵盖 Go、Playwright、Compose、Linux 真实挂载及代理集成测试。请使用一次性测试目录，不要在生产 NAS 上模拟故障。[每周上游工作流](.github/workflows/upstream.yml)使用 [`scripts/upstream.sh --update`](scripts/upstream.sh) 验证上游版本变更，通过检查后提出更新。自动合并还需启用仓库自动合并、设置 `UPSTREAM_AUTO_MERGE=true` 和具备相应权限的 `UPSTREAM_TOKEN`。
+
+---
+
+<p align="center"><a href="https://github.com/100pangci">100pangci</a> &nbsp; · &nbsp; <a href="#project-top">↑ TeleVault</a></p>
