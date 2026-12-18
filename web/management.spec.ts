@@ -261,7 +261,7 @@ test("authenticated proxy list strips server and subscription details", async ({
       req.headers.authorization === "Bearer " + key
     )
       data = {
-        webVersion: "8.0.5",
+        webVersion: "8.0.6",
         coreRunning: true,
         runningProfileId: "node-7",
         runningProfileName: "Test node",

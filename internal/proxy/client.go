@@ -1,5 +1,5 @@
 // Package proxy is a small, dependency-free client for the v2rayN.WebAPI
-// control plane (v2rayN 8.0.5).
+// control plane (v2rayN 8.0.6).
 //
 // The client uses the Management Key from the supplied secret to create a
 // session with POST /api/auth/login, then sends the session token as a Bearer

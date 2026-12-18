@@ -1,18 +1,18 @@
 # syntax=docker/dockerfile:1.7
 #
-# Independent container for the OFFICIAL v2rayN 8.0.5 WebAPI release. It does
+# Independent container for the OFFICIAL v2rayN 8.0.6 WebAPI release. It does
 # not use dotnet publish and is not part of TeleVault's main image.
 #
 # Build from the repository root (buildx supplies TARGETARCH for multi-arch):
 #   docker buildx build --platform linux/amd64,linux/arm64 \
-#     -f deploy/v2rayn/Containerfile -t ghcr.io/100pangci/televault-v2rayn:8.0.5 \
+#     -f deploy/v2rayn/Containerfile -t ghcr.io/100pangci/televault-v2rayn:8.0.6 \
 #     deploy/v2rayn
 #
 # The upstream release bundle and its GPL-3.0 license are pinned by SHA-256.
 # The license and a corresponding-source offer are stored under /licenses.
 
-ARG V2RAYN_VERSION=8.0.5
-ARG V2RAYN_REVISION=c564ea0a83ef83833766a1245f1ea771342332bf
+ARG V2RAYN_VERSION=8.0.6
+ARG V2RAYN_REVISION=c7d410653685b9a656335ac69690d40bf219d141
 ARG V2RAYN_LICENSE_SHA256=c93d1d90b1111eae8bbc9824405d60186e0cc5f3e643d9feb3fa66e7629e7f17
 
 FROM --platform=$BUILDPLATFORM alpine:3.22 AS release
@@ -20,15 +20,15 @@ ARG TARGETARCH
 ARG V2RAYN_VERSION
 ARG V2RAYN_REVISION
 ARG V2RAYN_LICENSE_SHA256
-RUN apk add --no-cache ca-certificates curl unzip
+RUN apk add --no-cache ca-certificates curl unzip jq
 RUN set -eu; \
     case "$TARGETARCH" in \
         amd64) \
-            asset="v2rayN-linux-64-WebAPI.zip"; \
-            sha256="ade1b6db7afed95ad3ce61c058db4f3669e9baaa6434fe7d051237cd5ad49c20" ;; \
+            asset="v2rayN-linux-64-WebAPI.zip"; rid="linux-x64"; \
+            sha256="9e594895af499cb0416da21471db010ee1c3fd02c3adc373e32996dc46b4a5e8" ;; \
         arm64) \
-            asset="v2rayN-linux-arm64-WebAPI.zip"; \
-            sha256="0093d7b8b52e3c954cda781a7a1b03fda0451309b07089af23914ee032ec64f9" ;; \
+            asset="v2rayN-linux-arm64-WebAPI.zip"; rid="linux-arm64"; \
+            sha256="c52b07f6790e7a92d4d6110c458d514490435044ae985ab97be7f50510764e67" ;; \
         *) echo "Unsupported TARGETARCH: $TARGETARCH (expected amd64 or arm64)" >&2; exit 2 ;; \
     esac; \
     curl -fL --retry 3 --retry-delay 2 \
@@ -41,7 +41,9 @@ RUN set -eu; \
     chmod 755 /out/v2rayN.WebAPI /out/bin/xray/xray /out/bin/sing_box/sing-box /out/bin/mihomo/mihomo; \
     if [ -f /out/bin/sing_box/libcronet.so ]; then chmod 644 /out/bin/sing_box/libcronet.so; fi; \
     test -x /out/v2rayN.WebAPI; \
-    test -f /out/v2rayN.WebAPI.build.json; \
+    jq -e --arg version "$V2RAYN_VERSION" --arg commit "$V2RAYN_REVISION" --arg rid "$rid" \
+        '.product == "v2rayN.WebAPI" and .version == $version and .commit == $commit and .rid == $rid' \
+        /out/v2rayN.WebAPI.build.json >/dev/null; \
     test -f /out/.env.example; \
     test -x /out/bin/xray/xray; \
     test -x /out/bin/sing_box/sing-box; \

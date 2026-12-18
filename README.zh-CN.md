@@ -24,13 +24,13 @@ TeleVault 是面向 Linux NAS 的 Telegram 媒体归档服务。你可以私聊 
 
 需要 Linux（`amd64` 或 `arm64`）、Docker Compose v2 或 Rootless Podman 5+、一个 Telegram 用户账号、一个通过 [BotFather](https://t.me/BotFather) 创建的 Bot，以及可用的代理节点或订阅。TeleVault 需要同时访问 **v2rayN WebAPI 和 SOCKS5**，只有 SOCKS 端口不够。
 
-[主镜像](Containerfile)包含 Go 服务、内嵌 Vue WebUI、SQLite 队列和经过校验的临时安全修复版 [tdl 0.20.4-televault.4](https://github.com/100pangci/tdl/releases/tag/v0.20.4-televault.4) 独立程序。[v2rayN WebAPI 8.0.5](deploy/v2rayn/Containerfile) 单独运行。通过网页配置时，无需编译、在宿主机安装 tdl 或手写 TOML。
+[主镜像](Containerfile)包含 Go 服务、内嵌 Vue WebUI、SQLite 队列和经过校验的临时安全修复版 [tdl 0.20.4-televault.4](https://github.com/100pangci/tdl/releases/tag/v0.20.4-televault.4) 独立程序。[v2rayN WebAPI 8.0.6](deploy/v2rayn/Containerfile) 单独运行。通过网页配置时，无需编译、在宿主机安装 tdl 或手写 TOML。
 
 ### 全新部署：Docker Compose
 
 [独立部署示例](deploy/compose/compose.yaml)默认使用命名卷。如果要把文件存进 NAS 上的指定目录，或使用按需挂载的磁盘，请在**首次启动前**先看[宿主机目录与动态挂载](#宿主机目录与动态挂载)。已有实例请直接看[更新与兼容性](#更新与兼容性)。
 
-模板默认引用 GHCR 的 `:latest` 和 `:8.0.5`，它们是**发布版本的标签**，推送到 `main` 不会生成这两个标签。以下示例明确使用 Docker Hub 上的 [TeleVault](https://hub.docker.com/r/ywpc05/televault/tags) 和 [v2rayN](https://hub.docker.com/r/ywpc05/televault-v2rayn/tags) 主分支构建。
+模板默认引用 GHCR 的 `:latest` 和 `:8.0.6`，它们是**发布版本的标签**，推送到 `main` 不会生成这两个标签。以下示例明确使用 Docker Hub 上的 [TeleVault](https://hub.docker.com/r/ywpc05/televault/tags) 和 [v2rayN](https://hub.docker.com/r/ywpc05/televault-v2rayn/tags) 主分支构建。
 
 ```sh
 git clone https://github.com/100pangci/TeleVault.git

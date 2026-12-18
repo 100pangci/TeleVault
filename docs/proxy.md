@@ -1,7 +1,7 @@
 # v2rayN WebAPI 适配与独立部署
 
-本文对应 v2rayN **8.0.5**（上游 tag `8.0.5`，commit
-`c564ea0a83ef83833766a1245f1ea771342332bf`）。实现只使用 Go 标准库，新增范围为：
+本文对应 v2rayN **8.0.6**（上游 tag `8.0.6`，commit
+`c7d410653685b9a656335ac69690d40bf219d141`）。实现只使用 Go 标准库，新增范围为：
 
 - `internal/proxy/`：WebAPI 客户端、强制走 SOCKS5 的拨号器、Telegram 连通性检查、路由审计及单元/真实环境集成测试。
 - `deploy/v2rayn/`：基于**官方 WebAPI release ZIP** 的独立容器封装。
@@ -13,7 +13,7 @@
 
 | 项目 | 值 |
 | --- | --- |
-| 镜像名 | `ghcr.io/100pangci/televault-v2rayn:8.0.5` |
+| 镜像名 | `ghcr.io/100pangci/televault-v2rayn:8.0.6` |
 | WebAPI | 容器内 `5080/tcp`，`http://<host>:5080` |
 | 代理入口 | 容器内 `10808/tcp` 与 `10808/udp`，mixed HTTP/SOCKS |
 | 持久目录 | `/data`（容器 UID/GID `10001:10001`） |
@@ -31,7 +31,7 @@
 
 ## 2. 上游接口核对
 
-客户端严格按 8.0.5 源码中的路由与响应封装实现：
+客户端严格按 8.0.6 源码中的路由与响应封装实现：
 
 | 客户端方法 | 上游请求 | 行为 |
 | --- | --- | --- |
@@ -141,16 +141,16 @@ if err == nil {
 ### 4.1 使用官方 release 二进制
 
 `deploy/v2rayn/Containerfile` **不执行 `dotnet publish`**，直接下载官方
-`2dust/v2rayN` 8.0.5 release 的完整 WebAPI ZIP，并强制校验 SHA-256：
+`2dust/v2rayN` 8.0.6 release 的完整 WebAPI ZIP，并强制校验 SHA-256：
 
 | RID | 资产 | SHA-256 |
 | --- | --- | --- |
-| linux-x64 | `v2rayN-linux-64-WebAPI.zip` | `ade1b6db7afed95ad3ce61c058db4f3669e9baaa6434fe7d051237cd5ad49c20` |
-| linux-arm64 | `v2rayN-linux-arm64-WebAPI.zip` | `0093d7b8b52e3c954cda781a7a1b03fda0451309b07089af23914ee032ec64f9` |
+| linux-x64 | `v2rayN-linux-64-WebAPI.zip` | `9e594895af499cb0416da21471db010ee1c3fd02c3adc373e32996dc46b4a5e8` |
+| linux-arm64 | `v2rayN-linux-arm64-WebAPI.zip` | `c52b07f6790e7a92d4d6110c458d514490435044ae985ab97be7f50510764e67` |
 
 ZIP 解压后为扁平目录（无顶层文件夹）：`v2rayN.WebAPI`、
 `v2rayN.WebAPI.build.json`、`.env.example`、`bin/xray/xray`、
-`bin/sing_box/sing-box`、`bin/mihomo/mihomo`、Geo 数据等。构建时逐一检查这些文件。
+`bin/sing_box/sing-box`、`bin/mihomo/mihomo`、Geo 数据等。构建时逐一检查这些文件，并校验构建元数据中的产品名、版本、源码提交和 RID 与锁定值一致。
 
 ### 4.2 部署方式
 
@@ -158,7 +158,7 @@ ZIP 解压后为扁平目录（无顶层文件夹）：`v2rayN.WebAPI`、
 
 只需独立代理时，使用 `deploy/v2rayn/compose.yaml` 并提供 `V2RAYN_WEB_API_KEY`，该示例将管理 API 和 SOCKS 绑定在宿主机回环。需要接入已有 TeleVault 的内部网络时，请按已有代理模式连接容器。不要在同一主机同时启动两套使用相同端口、数据卷的代理。
 
-开发者可用 `docker build -f deploy/v2rayn/Containerfile -t localhost/televault-v2rayn:8.0.5 deploy/v2rayn` 构建本机架构。多架构构建使用 Buildx 的 `--platform linux/amd64,linux/arm64`；镜像按 `TARGETARCH` 选择上游资产。
+开发者可用 `docker build -f deploy/v2rayn/Containerfile -t localhost/televault-v2rayn:8.0.6 deploy/v2rayn` 构建本机架构。多架构构建使用 Buildx 的 `--platform linux/amd64,linux/arm64`；镜像按 `TARGETARCH` 选择上游资产。
 
 ### 4.3 环境变量
 
@@ -187,7 +187,7 @@ docker compose -f deploy/compose/compose.yaml exec -T v2rayn bash -c 'exec 3<>/d
 # {"status":"ok"}
 ```
 
-回环请求的响应头还包含 `X-v2rayn-Webapi-Version: 8.0.5` 与 Core 状态。日志：
+回环请求的响应头还包含 `X-v2rayn-Webapi-Version: 8.0.6` 与 Core 状态。日志：
 
 ```sh
 docker compose -f deploy/compose/compose.yaml logs -f v2rayn
