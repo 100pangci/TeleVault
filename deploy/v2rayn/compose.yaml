@@ -6,13 +6,13 @@
 #
 #   docker compose -f deploy/v2rayn/compose.yaml up -d
 #
-# For a local image, replace Image= with localhost/televault-v2rayn:8.0.5 and
+# For a local image, replace Image= with localhost/televault-v2rayn:8.0.6 and
 # build deploy/v2rayn/Containerfile separately.
 name: televault-v2rayn
 
 services:
   v2rayn:
-    image: ${V2RAYN_IMAGE:-ghcr.io/100pangci/televault-v2rayn:8.0.5}
+    image: ${V2RAYN_IMAGE:-ghcr.io/100pangci/televault-v2rayn:8.0.6}
     restart: unless-stopped
     stop_grace_period: 30s
     cap_drop: [ALL]

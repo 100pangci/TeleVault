@@ -199,7 +199,7 @@ func TestStatusReportsCoreSelectionAndVersion(t *testing.T) {
 	f.currentProfileName = "Node A"
 	f.runningProfileID = "node-a"
 	f.runningProfileName = "Node A"
-	f.webVersion = "8.0.5"
+	f.webVersion = "8.0.6"
 	f.listeners = []Listener{{
 		Name: "local", Protocols: []string{"mixed"}, ListenAddress: "0.0.0.0", Port: 10808, Listening: true,
 	}}
@@ -220,8 +220,8 @@ func TestStatusReportsCoreSelectionAndVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Version() error = %v", err)
 	}
-	if version != "8.0.5" {
-		t.Fatalf("Version() = %q, want 8.0.5", version)
+	if version != "8.0.6" {
+		t.Fatalf("Version() = %q, want 8.0.6", version)
 	}
 }
 
@@ -231,14 +231,14 @@ func TestVersionFallsBackToHealthHeader(t *testing.T) {
 
 	f.mu.Lock()
 	f.webVersion = ""
-	f.healthVersion = "8.0.5-loopback"
+	f.healthVersion = "8.0.6-loopback"
 	f.mu.Unlock()
 
 	version, err := client.Version(context.Background())
 	if err != nil {
 		t.Fatalf("Version() error = %v", err)
 	}
-	if version != "8.0.5-loopback" {
+	if version != "8.0.6-loopback" {
 		t.Fatalf("Version() = %q, want the health header value", version)
 	}
 }

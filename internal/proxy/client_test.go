@@ -78,7 +78,7 @@ func newFakeServer(t *testing.T) *fakeServer {
 		updateDelay:  10 * time.Millisecond,
 		updateNodes:  1,
 		runtimeState: "running",
-		webVersion:   "8.0.5",
+		webVersion:   "8.0.6",
 		routingRules: map[string][]RoutingRule{},
 	}
 	f.server = httptest.NewServer(http.HandlerFunc(f.handle))

@@ -24,13 +24,13 @@ Only archive material you have permission to save. TeleVault uses the signed-in 
 
 You need Linux (`amd64` or `arm64`), Docker Compose v2 or rootless Podman 5+, a Telegram user account, a bot created with [BotFather](https://t.me/BotFather), and a working proxy node or subscription. TeleVault requires both **v2rayN WebAPI and SOCKS5**; a SOCKS endpoint alone is not sufficient.
 
-The [application image](Containerfile) includes the Go service, embedded Vue WebUI, SQLite queue and checksum-verified temporary security build of [tdl 0.20.4-televault.4](https://github.com/100pangci/tdl/releases/tag/v0.20.4-televault.4) executable. [v2rayN WebAPI 8.0.5](deploy/v2rayn/Containerfile) runs separately. The normal WebUI deployment needs no compiler, host tdl installation or hand-written TOML.
+The [application image](Containerfile) includes the Go service, embedded Vue WebUI, SQLite queue and checksum-verified temporary security build of [tdl 0.20.4-televault.4](https://github.com/100pangci/tdl/releases/tag/v0.20.4-televault.4) executable. [v2rayN WebAPI 8.0.6](deploy/v2rayn/Containerfile) runs separately. The normal WebUI deployment needs no compiler, host tdl installation or hand-written TOML.
 
 ### Fresh install with Docker Compose
 
 The [standalone stack](deploy/compose/compose.yaml) uses named volumes. If you want files in a particular NAS directory or use removable storage, choose [host directories](#host-directories-and-removable-disks) **before the first start**. For an existing installation, see [upgrades](#updates-and-compatibility) instead.
 
-The templates default to GHCR `:latest` and `:8.0.5`. These are **release** tags, not the tags published by pushes to `main`. The example explicitly selects the Docker Hub main builds for [TeleVault](https://hub.docker.com/r/ywpc05/televault/tags) and [v2rayN](https://hub.docker.com/r/ywpc05/televault-v2rayn/tags).
+The templates default to GHCR `:latest` and `:8.0.6`. These are **release** tags, not the tags published by pushes to `main`. The example explicitly selects the Docker Hub main builds for [TeleVault](https://hub.docker.com/r/ywpc05/televault/tags) and [v2rayN](https://hub.docker.com/r/ywpc05/televault-v2rayn/tags).
 
 ```sh
 git clone https://github.com/100pangci/TeleVault.git

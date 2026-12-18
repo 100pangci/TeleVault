@@ -10,8 +10,8 @@ following source trees. Tagged releases also attach `tdl-source.tar.gz` and
 `v2rayn-source.tar.gz` with hashes in `SHA256SUMS`:
 
 - tdl v0.20.4-televault.4: <https://github.com/100pangci/tdl/tree/v0.20.4-televault.4>
-- v2rayN 8.0.5 at revision `c564ea0a83ef83833766a1245f1ea771342332bf`:
-  <https://github.com/2dust/v2rayN/tree/c564ea0a83ef83833766a1245f1ea771342332bf>
+- v2rayN 8.0.6 at revision `c7d410653685b9a656335ac69690d40bf219d141`:
+  <https://github.com/2dust/v2rayN/tree/c7d410653685b9a656335ac69690d40bf219d141>
 
 ## What each image contains
 
@@ -97,7 +97,7 @@ included in the published runtime image.
 - TeleVault's MPL-2.0 code is not a modified version of tdl and does not link
   against it.
 
-## v2rayN.WebAPI 8.0.5 (separate image)
+## v2rayN.WebAPI 8.0.6 (separate image)
 
 - License: **GNU General Public License, version 3 (GPL-3.0)**. The upstream
   repository's `LICENSE` is the GNU GPL v3 text and
@@ -110,21 +110,22 @@ included in the published runtime image.
 - Distribution: the `televault-v2rayn` image redistributes the official
   upstream WebAPI release bundle unmodified and adds an entrypoint plus the
   license/source-offer files. The bundle is verified against the release asset
-  digest before it is unpacked. The bundled proxy cores (Xray, sing-box and
+  digest before it is unpacked; its build metadata must match the pinned version,
+  source revision and target RID. The bundled proxy cores (Xray, sing-box and
   Mihomo) and geo data come from that same upstream release.
 - Version/revision/asset pins:
-  - Version `8.0.5`, source revision
-    `c564ea0a83ef83833766a1245f1ea771342332bf`.
+  - Version `8.0.6`, source revision
+    `c7d410653685b9a656335ac69690d40bf219d141`.
   - amd64 `v2rayN-linux-64-WebAPI.zip`:
-    `ade1b6db7afed95ad3ce61c058db4f3669e9baaa6434fe7d051237cd5ad49c20`
+    `9e594895af499cb0416da21471db010ee1c3fd02c3adc373e32996dc46b4a5e8`
   - arm64 `v2rayN-linux-arm64-WebAPI.zip`:
-    `0093d7b8b52e3c954cda781a7a1b03fda0451309b07089af23914ee032ec64f9`
+    `c52b07f6790e7a92d4d6110c458d514490435044ae985ab97be7f50510764e67`
   - Upstream GPL license text SHA-256:
     `c93d1d90b1111eae8bbc9824405d60186e0cc5f3e643d9feb3fa66e7629e7f17`
 - Source offer: `/licenses/v2rayn/LICENSE` contains the pinned GPL text and
   `/licenses/v2rayn/SOURCE` names the exact release, source revision, asset and
   SHA-256. Corresponding source is published at
-  <https://github.com/2dust/v2rayN/tree/c564ea0a83ef83833766a1245f1ea771342332bf>.
+  <https://github.com/2dust/v2rayN/tree/c7d410653685b9a656335ac69690d40bf219d141>.
   Redistributors of the v2rayN image must preserve these files or provide
   equivalent corresponding source as required by GPL-3.0.
 - Base image: Microsoft .NET `runtime-deps:10.0` (MIT; see

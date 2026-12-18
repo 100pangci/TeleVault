@@ -60,7 +60,7 @@ services:
       - televault-ingress
 
   v2rayn:
-    image: ${V2RAYN_IMAGE:-ghcr.io/100pangci/televault-v2rayn:8.0.5}
+    image: ${V2RAYN_IMAGE:-ghcr.io/100pangci/televault-v2rayn:8.0.6}
     restart: unless-stopped
     stop_grace_period: 30s
     cap_drop: [ALL]

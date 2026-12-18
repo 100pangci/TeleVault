@@ -20,5 +20,10 @@ for i in {1..60}; do
   if docker exec "$container" bash -c 'true >/dev/tcp/127.0.0.1/5080' 2>/dev/null; then break; fi
   sleep 1
 done
-docker exec -e TELEVAULT_V2RAYN_API_URL=http://127.0.0.1:5080 \
+version=$(sed -n 's/^ARG V2RAYN_VERSION=//p' deploy/v2rayn/Containerfile)
+revision=$(sed -n 's/^ARG V2RAYN_REVISION=//p' deploy/v2rayn/Containerfile)
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $revision =~ ^[0-9a-f]{40}$ ]]
+docker exec -e TELEVAULT_V2RAYN_EXPECTED_VERSION="$version" \
+ -e TELEVAULT_V2RAYN_EXPECTED_REVISION="$revision" \
+ -e TELEVAULT_V2RAYN_API_URL=http://127.0.0.1:5080 \
  -e TELEVAULT_V2RAYN_TEST_SWITCH=1 -e TELEVAULT_V2RAYN_API_KEY="$key" "$container" /tmp/proxy.test -test.run '^TestIntegrationRealV2rayN$' -test.timeout=4m -test.v

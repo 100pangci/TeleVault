@@ -8,12 +8,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 )
 
 // TestIntegrationRealV2rayN exercises the client against a running
-// v2rayN.WebAPI 8.0.5 instance. It is skipped unless both environment
+// disposable v2rayN.WebAPI instance. It is skipped unless both environment
 // variables are set:
 //
 //	TELEVAULT_V2RAYN_API_URL=http://127.0.0.1:15080
@@ -22,7 +23,9 @@ import (
 // The test registers a local subscription server, imports a VLESS profile via
 // Subscribe, verifies Nodes, and optionally switches to the imported profile
 // when TELEVAULT_V2RAYN_TEST_SWITCH=1 is set (requires an Xray executable in
-// the WebAPI's bin tree).
+// the WebAPI's bin tree). It then refreshes that active profile with a new
+// endpoint and checks Core recovery. Optional EXPECTED_VERSION and
+// EXPECTED_REVISION (with the TELEVAULT_V2RAYN_ prefix) pin the running build.
 func TestIntegrationRealV2rayN(t *testing.T) {
 	baseURL := os.Getenv("TELEVAULT_V2RAYN_API_URL")
 	key := os.Getenv("TELEVAULT_V2RAYN_API_KEY")
@@ -38,6 +41,17 @@ func TestIntegrationRealV2rayN(t *testing.T) {
 		t.Fatalf("Health() against real v2rayN: %v", err)
 	}
 
+	status, err := client.Status(ctx)
+	if err != nil {
+		t.Fatalf("Status() against real v2rayN: %v", err)
+	}
+	t.Logf("WebAPI version=%s revision=%s RID=%s", status.WebVersion, status.GitCommit, status.RuntimeIdentifier)
+	if want := os.Getenv("TELEVAULT_V2RAYN_EXPECTED_VERSION"); want != "" && status.WebVersion != want {
+		t.Fatalf("WebAPI version = %q, want %q", status.WebVersion, want)
+	}
+	if want := os.Getenv("TELEVAULT_V2RAYN_EXPECTED_REVISION"); want != "" && status.GitCommit != want {
+		t.Fatalf("WebAPI revision = %q, want %q", status.GitCommit, want)
+	}
 	current, err := client.Current(ctx)
 	if err != nil {
 		t.Fatalf("Current() against real v2rayN: %v", err)
@@ -55,11 +69,13 @@ func TestIntegrationRealV2rayN(t *testing.T) {
 	t.Logf("profiles before subscribe: %d", len(before))
 
 	nodeName := fmt.Sprintf("televault-integration-%d", time.Now().UnixNano())
+	var nodePort atomic.Int32
+	nodePort.Store(443)
 	subscription := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = fmt.Fprintf(w,
-			"vless://11111111-1111-1111-1111-111111111111@127.0.0.1:443"+
-				"?encryption=none&security=none&type=tcp#%s\n", nodeName)
+			"vless://11111111-1111-1111-1111-111111111111@127.0.0.1:%d"+
+				"?encryption=none&security=none&type=tcp#%s\n", nodePort.Load(), nodeName)
 	}))
 	defer subscription.Close()
 
@@ -185,5 +201,61 @@ func TestIntegrationRealV2rayN(t *testing.T) {
 	}
 	if current != importedID {
 		t.Fatalf("Current() = %q, want %q", current, importedID)
+	}
+
+	assertRunningProfile(t, ctx, client, importedID)
+
+	// Refresh an active subscription with an actual endpoint change. The
+	// update may assign a new profile ID; the persisted and running IDs must
+	// converge and the listener must be live without a manual re-selection.
+	nodePort.Store(4443)
+	if err := client.Subscribe(ctx, subscription.URL+"/nodes"); err != nil {
+		t.Fatalf("refresh active subscription: %v", err)
+	}
+	nodes, err = client.Nodes(ctx)
+	if err != nil {
+		t.Fatalf("Nodes() after active refresh: %v", err)
+	}
+	var refreshed []struct {
+		IndexID string `json:"indexId"`
+		Remarks string `json:"remarks"`
+		Port    int    `json:"port"`
+	}
+	if err := json.Unmarshal([]byte(nodes), &refreshed); err != nil {
+		t.Fatal(err)
+	}
+	var refreshedID string
+	for _, p := range refreshed {
+		if p.Remarks == nodeName && p.Port == 4443 {
+			refreshedID = p.IndexID
+			break
+		}
+	}
+	if refreshedID == "" {
+		t.Fatal("updated subscription endpoint not found")
+	}
+	assertRunningProfile(t, ctx, client, refreshedID)
+}
+
+func assertRunningProfile(t *testing.T, ctx context.Context, client *Client, wantID string) {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		status, err := client.Status(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status.CoreRunning && status.CurrentProfileID == wantID && status.RunningProfileID == wantID && status.RunningProxyPort > 0 {
+			for _, listener := range status.Listeners {
+				if listener.Listening && listener.Port == status.RunningProxyPort {
+					t.Logf("running profile=%s port=%d", wantID, status.RunningProxyPort)
+					return
+				}
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("Core did not converge: %+v; want profile %s", status, wantID)
+		}
+		time.Sleep(250 * time.Millisecond)
 	}
 }
