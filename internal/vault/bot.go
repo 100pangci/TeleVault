@@ -368,13 +368,15 @@ func (s *service) handle(ctx context.Context, b *bot.Bot, u *models.Update) {
 				return e
 			}
 			notice = text(lang, "archive_page_updated")
-		case "/storage_confirm", "/storage_decline":
+		case "/storage_confirm", "/storage_decline", "/storage_cancel":
 			if !callback || user != s.Owner {
 				return errUnauthorized
 			}
 			archiveRequest = arg
 			if cmd == "/storage_confirm" {
 				notice = text(lang, "ok_store_confirm")
+			} else if cmd == "/storage_cancel" {
+				notice = text(lang, "archive_cancel_notice")
 			} else {
 				notice = text(lang, "ok_store_decline")
 			}
@@ -491,7 +493,7 @@ func (s *service) handle(ctx context.Context, b *bot.Bot, u *models.Update) {
 		// not turn a committed decision into a failed operation.
 		if archiveRequest != "" {
 			confirmed := err == nil && strings.HasPrefix(textInput, "/storage_confirm ")
-			if confirmed {
+			if confirmed || (err == nil && strings.HasPrefix(textInput, "/storage_cancel ")) {
 				// The callback is already acknowledged; show the replacement
 				// progress before removing individual cards. The prompt loop
 				// retries any failed delivery/cleanup independently.

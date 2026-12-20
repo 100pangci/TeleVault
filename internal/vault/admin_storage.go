@@ -79,23 +79,36 @@ func (s *service) storageView() (storageReport, error) {
 		v.MinFreeExact[t.Name] = strconv.FormatInt(t.MinFree, 10)
 		st := s.probe(t)
 		v.Status[t.Name] = st
-		if t.Strategy != "mount_confirm" {
-			continue
-		}
 		c, e := s.request(t.Name)
-		if errors.Is(e, sql.ErrNoRows) {
+		missing := errors.Is(e, sql.ErrNoRows)
+		if e != nil && !missing {
+			return v, e
+		}
+		if t.Strategy != "mount_confirm" && c.State != "cancelled" {
 			continue
 		}
-		if e != nil {
+		var run string
+		e = s.q.QueryRow(`SELECT id FROM archive_runs WHERE target=? AND finished=0
+			AND EXISTS(SELECT 1 FROM archive_run_files f JOIN jobs j ON j.id=f.job WHERE f.run=archive_runs.id AND j.state<>'COMPLETED')`, t.Name).Scan(&run)
+		if e != nil && !errors.Is(e, sql.ErrNoRows) {
 			return v, e
+		}
+		if missing && run == "" {
+			continue
 		}
 		b, e := s.pending(t.Name)
 		if e != nil {
 			return v, e
 		}
-		if st.Identity != c.identity || (c.State != "declined" && c.manifest != b.hash()) {
-			continue
+		if missing || (c.State != "cancelled" && (st.Identity != c.identity || (c.State != "declined" && c.manifest != b.hash()))) {
+			if run == "" {
+				continue
+			}
+			// A mount/manifest change can invalidate the current grant but
+			// must not hide the cancel control for the unfinished run.
+			c = confirmation{ID: run, Target: t.Name, State: "waiting"}
 		}
+		c.RunID = run
 		c.Path, c.Count, c.Bytes, c.Free = t.Path, len(b), b.size(), st.Free
 		v.Requests = append(v.Requests, c)
 	}

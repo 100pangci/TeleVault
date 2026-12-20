@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"slices"
 	"televault/internal/storage"
+	"time"
 )
 
 func initArchive(tx *sql.Tx, fresh bool) error {
@@ -86,7 +87,7 @@ func (s *service) saveTargets(ts []storage.Target) error {
 	defer tx.Rollback()
 	for _, t := range old {
 		if !slices.Contains(ts, t) {
-			if _, e = tx.Exec(`DELETE FROM archive_requests WHERE target=?`, t.Name); e != nil {
+			if _, e = tx.Exec(`DELETE FROM archive_requests WHERE target=? AND state<>'cancelled'`, t.Name); e != nil {
 				return e
 			}
 		}
@@ -147,6 +148,7 @@ func (s *service) pending(name string) (batch, error) {
 
 type confirmation struct {
 	ID, Target, Path, State string
+	RunID                   string `json:",omitempty"`
 	Count                   int
 	Bytes, Free             int64
 	identity, manifest      string
@@ -176,7 +178,7 @@ func (s *service) authorize(ctx context.Context, t storage.Target, st storage.St
 	if e != nil && !errors.Is(e, sql.ErrNoRows) {
 		return e
 	}
-	if c.identity == st.Identity && c.State == "declined" {
+	if c.State == "cancelled" || (c.identity == st.Identity && c.State == "declined") {
 		return errArchiveDeclined
 	}
 	hash := b.hash()
@@ -226,6 +228,9 @@ func (s *service) decide(ctx context.Context, op, id string) error {
 }
 
 func (s *service) decideLocked(ctx context.Context, op, id string) error {
+	if op == "storage_cancel" {
+		return s.cancelArchiveRun(ctx, id)
+	}
 	var name string
 	if s.q.QueryRowContext(ctx, `SELECT target FROM archive_requests WHERE id=?`, id).Scan(&name) != nil {
 		return invalid
@@ -255,7 +260,7 @@ func (s *service) decideLocked(ctx context.Context, op, id string) error {
 		stmt = `UPDATE archive_requests SET state='approved' WHERE id=? AND state='pending'`
 	case "storage_decline":
 	case "storage_retry":
-		stmt = `DELETE FROM archive_requests WHERE id=? AND state='declined'`
+		stmt = `DELETE FROM archive_requests WHERE id=? AND state IN ('declined','cancelled')`
 	default:
 		return invalid
 	}
@@ -295,12 +300,20 @@ func (s *service) commitFile(ctx context.Context, r storage.Request) error {
 	if e != nil {
 		return e
 	}
+	// A cancelled batch remains held even if the volume or target changes.
+	var held bool
+	if e = s.q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM archive_requests WHERE target=? AND state='cancelled')`, t.Name).Scan(&held); e != nil {
+		return e
+	}
+	if held {
+		return errArchiveDeclined
+	}
 	st := s.probe(t)
 	if !enough(t, st, r.Size) {
 		// Invalidate on an observed detach even on kernels that recycle mount
 		// IDs. A transient probe failure must not undo an explicit refusal.
 		if t.Strategy == storage.StrategyMountConfirm {
-			if _, e = s.q.Exec(`DELETE FROM archive_requests WHERE target=? AND identity<>? AND (state<>'declined' OR ?<>'')`, t.Name, st.Identity, st.Identity); e != nil {
+			if _, e = s.q.Exec(`DELETE FROM archive_requests WHERE target=? AND identity<>? AND state<>'cancelled' AND (state<>'declined' OR ?<>'')`, t.Name, st.Identity, st.Identity); e != nil {
 				return e
 			}
 		}
@@ -319,13 +332,33 @@ func (s *service) commitFile(ctx context.Context, r storage.Request) error {
 	return s.writeFile(ctx, t, st.Identity, r, b)
 }
 func (s *service) writeFile(ctx context.Context, t storage.Target, identity string, r storage.Request, b batch) error {
+	// Bind the entire write to the exact approval revision. The management
+	// UI can revoke it using a separate process/SQLite connection.
+	var grant string
+	if t.Strategy == "mount_confirm" {
+		if e := s.q.QueryRowContext(ctx, `SELECT id FROM archive_requests WHERE target=? AND identity=? AND manifest=? AND state='approved'`, t.Name, identity, b.hash()).Scan(&grant); e != nil {
+			if errors.Is(e, sql.ErrNoRows) {
+				return errArchiveDeclined
+			}
+			return e
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		go s.watchArchiveGrant(ctx, cancel, t.Name, grant)
+	}
 	progress := &archiveProgress{Target: t.Name, Task: r.Task, Name: r.Name, SHA: r.SHA256, Size: r.Size}
 	s.progress.Store(progress)
 	defer s.progress.Store(nil)
 	receipt, e := storage.ArchiveProgress(ctx, s.Stage, s.Data, t, identity, r, progress.copied.Store)
 	if e != nil || !storage.MatchesReceipt(receipt, r) {
+		if grant != "" && !s.archiveGrantValid(context.WithoutCancel(ctx), t.Name, grant) {
+			return errArchiveDeclined
+		}
 		return errStorage
 	}
+	// SQLite serializes receipt commit vs. revocation; the guarded grant update below
+	// rolls back the receipt if revocation won.
 	tx, e := s.q.BeginTx(ctx, nil)
 	if e != nil {
 		return e
@@ -344,9 +377,9 @@ func (s *service) writeFile(ctx context.Context, t storage.Target, identity stri
 		}
 		b = slices.Delete(b, i, i+1)
 		if len(b) == 0 {
-			e = changed(tx.Exec(`DELETE FROM archive_requests WHERE target=? AND identity=? AND manifest=? AND state='approved'`, t.Name, identity, old))
+			e = changed(tx.Exec(`DELETE FROM archive_requests WHERE target=? AND id=? AND identity=? AND manifest=? AND state='approved'`, t.Name, grant, identity, old))
 		} else {
-			e = changed(tx.Exec(`UPDATE archive_requests SET manifest=? WHERE target=? AND identity=? AND manifest=? AND state='approved'`, b.hash(), t.Name, identity, old))
+			e = changed(tx.Exec(`UPDATE archive_requests SET manifest=? WHERE target=? AND id=? AND identity=? AND manifest=? AND state='approved'`, b.hash(), t.Name, grant, identity, old))
 		}
 		if e != nil {
 			return e
@@ -357,4 +390,62 @@ func (s *service) writeFile(ctx context.Context, t storage.Target, identity stri
 	}
 	s.eventsLog.emit("archive_receipt", r.Task)
 	return nil
+}
+
+// A cancellation is a durable target hold, not a download cancellation. It
+// invalidates every remaining authorization for this active run and retains
+// its staged files, including files that already have verified receipts.
+func (s *service) cancelArchiveRun(ctx context.Context, run string) error {
+	tx, err := s.q.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var target string
+	// Acquire the SQLite writer lock before inspecting/changing the grant,
+	// so a competing receipt transaction cannot invalidate a read snapshot.
+	if err = tx.QueryRowContext(ctx, `UPDATE archive_runs SET finished=2 WHERE id=? AND finished=0
+		AND EXISTS(SELECT 1 FROM archive_run_files f JOIN jobs j ON j.id=f.job WHERE f.run=archive_runs.id AND j.state<>'COMPLETED')
+		RETURNING target`, run).Scan(&target); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return errConflict
+		}
+		return err
+	}
+	// Fresh ID prevents an old confirmation/retry button from reusing the hold.
+	if _, err = tx.ExecContext(ctx, `INSERT INTO archive_requests(target,id,identity,manifest,state)
+		VALUES(?,?, '', '', 'cancelled') ON CONFLICT(target) DO UPDATE SET
+		id=excluded.id,identity='',manifest='',state='cancelled',notified=0`, target, rand.Text()); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE jobs SET state='WAITING_FOR_VOLUME',error='declined',speed=0,updated=unixepoch()
+		WHERE backend=? AND state IN ('STAGED','WAITING_FOR_VOLUME','ARCHIVING')`, target); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	s.eventsLog.emit("archive_cancel", "")
+	return nil
+}
+
+func (s *service) archiveGrantValid(ctx context.Context, target, grant string) bool {
+	var valid bool
+	return s.q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM archive_requests WHERE target=? AND id=? AND state='approved')`, target, grant).Scan(&valid) == nil && valid
+}
+
+func (s *service) watchArchiveGrant(ctx context.Context, cancel context.CancelFunc, target, grant string) {
+	tick := time.NewTicker(250 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if !s.archiveGrantValid(ctx, target, grant) {
+			cancel()
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
 }

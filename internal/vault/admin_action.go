@@ -150,7 +150,7 @@ func (m *management) dispatch(ctx context.Context, op string, in input) (any, st
 		v, e = m.telegram(ctx, method, in)
 	case "proxy":
 		v, e = m.proxyAction(ctx, method, in)
-	case "storage", "storage_save", "storage_confirm", "storage_decline", "storage_retry":
+	case "storage", "storage_save", "storage_confirm", "storage_decline", "storage_retry", "storage_cancel":
 		v, e = m.s.storageAction(ctx, group, in)
 		if e != nil {
 			return nil, "storage"

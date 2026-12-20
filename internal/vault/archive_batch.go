@@ -52,7 +52,7 @@ func (s *service) archiveAll(ctx context.Context, user int64) (archiveAllResult,
 	if err = tx.QueryRowContext(ctx, `SELECT count(*) FROM files JOIN jobs ON job=jobs.id WHERE receipt IS NULL AND `+eligible).Scan(&out.Files); err != nil {
 		return out, err
 	}
-	if _, err = tx.ExecContext(ctx, `DELETE FROM archive_requests WHERE state='declined' AND target IN (SELECT backend FROM jobs WHERE `+eligible+`)`); err != nil {
+	if _, err = tx.ExecContext(ctx, `DELETE FROM archive_requests WHERE state IN ('declined','cancelled') AND target IN (SELECT backend FROM jobs WHERE `+eligible+`)`); err != nil {
 		return out, err
 	}
 	if _, err = tx.ExecContext(ctx, `UPDATE archive_requests SET notified=0 WHERE state='pending' AND target IN (SELECT backend FROM jobs WHERE `+eligible+`)`); err != nil {
@@ -88,7 +88,9 @@ func (s *service) replaceArchiveRequest(ctx context.Context, old, next confirmat
 			return e
 		}
 	}
-	if _, e = tx.ExecContext(ctx, `INSERT OR REPLACE INTO archive_requests(target,id,identity,manifest,state) VALUES(?,?,?,?,'pending')`, next.Target, next.ID, next.identity, next.manifest); e != nil {
+	if e = changed(tx.ExecContext(ctx, `INSERT INTO archive_requests(target,id,identity,manifest,state) VALUES(?,?,?,?,'pending')
+		ON CONFLICT(target) DO UPDATE SET id=excluded.id,identity=excluded.identity,manifest=excluded.manifest,state='pending',notified=0
+		WHERE archive_requests.state<>'cancelled'`, next.Target, next.ID, next.identity, next.manifest)); e != nil {
 		return e
 	}
 	if e = tx.Commit(); e != nil {

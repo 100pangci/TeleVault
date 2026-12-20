@@ -125,6 +125,7 @@ export interface StorageStatus {
 }
 export interface StorageRequest {
   ID: string;
+  RunID?: string;
   Target: string;
   Path: string;
   Count: number;
@@ -161,6 +162,8 @@ export const requestLabel = (s: string) =>
       pending: t("待确认", "Pending", "待確認"),
       declined: t("已拒绝", "Declined", "已拒絕"),
       approved: t("已批准", "Approved", "已批准"),
+      cancelled: t("已取消", "Cancelled", "已取消"),
+      waiting: t("等待存储或确认", "Waiting for storage or confirmation", "等待儲存或確認"),
     }) as Record<string, string>
   )[s] || s;
 export const labels = () =>

@@ -1,9 +1,11 @@
 package vault
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -233,5 +235,131 @@ func TestArchiveRunClearsLongTaskQueueInBoundedBatches(t *testing.T) {
 	must(t, q.QueryRow(`SELECT count(*) FROM jobs WHERE msg>0`).Scan(&remaining))
 	if remaining != 0 || len(rec.deleted) != 106 || len(rec.sent) != 2 {
 		t.Fatal(remaining, len(rec.deleted), rec.sent)
+	}
+}
+
+func TestArchiveCancellationPersistsAndRevokesWorkerGrant(t *testing.T) {
+	ctx := t.Context()
+	db := filepath.Join(t.TempDir(), "db")
+	q, err := openDB(db)
+	must(t, err)
+	defer q.Close()
+	worker := &service{Config: Config{Owner: 9, Backend: "media"}, q: q}
+	target, st, _ := archivePromptFixture(t, worker)
+	second := addArchiveFixtureJob(t, worker, "next", target.Name, "next.mp4")
+	b, err := worker.pending(target.Name)
+	must(t, err)
+	if !errors.Is(worker.authorize(ctx, target, *st, b), errAwaitingConfirmation) {
+		t.Fatal("expected confirmation")
+	}
+	req, err := worker.request(target.Name)
+	must(t, err)
+	must(t, worker.decide(ctx, "storage_confirm", req.ID))
+	// A receipted file must never be rolled back or have its source cleaned
+	// as a result of revoking an unfinished batch.
+	_, err = q.Exec(`UPDATE files SET receipt='verified' WHERE job<>?`, second.ID)
+	must(t, err)
+	_, err = q.Exec(`UPDATE jobs SET state='ARCHIVING' WHERE id=?`, second.ID)
+	must(t, err)
+	adminQ, err := openStoreDB(db)
+	must(t, err)
+	defer adminQ.Close()
+	admin := &service{Config: worker.Config, q: adminQ, probeTarget: worker.probeTarget}
+
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go worker.watchArchiveGrant(runCtx, cancel, target.Name, req.ID)
+	_, err = admin.storageAction(ctx, "storage_cancel", input{ID: req.ID})
+	must(t, err)
+	select {
+	case <-runCtx.Done():
+	case <-time.After(3 * time.Second):
+		t.Fatal("active copy context was not cancelled")
+	}
+
+	held, err := worker.request(target.Name)
+	must(t, err)
+	if held.State != "cancelled" || held.ID == req.ID {
+		t.Fatal(held)
+	}
+	if worker.decide(ctx, "storage_confirm", req.ID) == nil || worker.decide(ctx, "storage_cancel", req.ID) == nil {
+		t.Fatal("stale control accepted")
+	}
+	j, err := q.get(second.ID)
+	must(t, err)
+	if j.State != StateWaitingVolume || j.Error != CodeDeclined {
+		t.Fatal(j)
+	}
+	var receipts int
+	must(t, q.QueryRow(`SELECT count(*) FROM files WHERE receipt IS NOT NULL`).Scan(&receipts))
+	if receipts != 1 {
+		t.Fatal("verified receipt lost", receipts)
+	}
+	if err = worker.cleanup(); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal("cancelled batch eligible for staging cleanup", err)
+	}
+	// A newly downloaded job and remount cannot reopen a revoked batch.
+	addArchiveFixtureJob(t, worker, "later", target.Name, "later.mp4")
+	st.Identity = "new-mount"
+	b, err = worker.pending(target.Name)
+	must(t, err)
+	if !errors.Is(worker.authorize(ctx, target, *st, b), errArchiveDeclined) {
+		t.Fatal("mount change reopened cancelled batch")
+	}
+	restartedQ, err := openStoreDB(db)
+	must(t, err)
+	defer restartedQ.Close()
+	restarted := &service{Config: worker.Config, q: restartedQ, probeTarget: worker.probeTarget}
+	if _, err = restartedQ.claim(true); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal("cancelled batch was scheduled", err)
+	}
+	view, err := restarted.storageView()
+	must(t, err)
+	if len(view.Requests) != 1 || view.Requests[0].State != "cancelled" {
+		t.Fatal("hold not visible after remount", view.Requests)
+	}
+	must(t, restarted.decide(ctx, "storage_retry", held.ID))
+	if !errors.Is(restarted.authorize(ctx, target, *st, b), errAwaitingConfirmation) {
+		t.Fatal("retry reused revoked approval")
+	}
+	fresh, err := restarted.request(target.Name)
+	must(t, err)
+	if fresh.ID == req.ID || fresh.State != "pending" {
+		t.Fatal(fresh)
+	}
+	must(t, restarted.decide(ctx, "storage_confirm", fresh.ID))
+}
+
+func TestArchiveRunCancelCallbackOnlyCurrentOwnerCard(t *testing.T) {
+	s, client, _, rec := newBotService(t)
+	target, st, b := archivePromptFixture(t, s)
+	_ = s.authorize(t.Context(), target, *st, b)
+	c, err := s.request(target.Name)
+	must(t, err)
+	s.handle(t.Context(), client, archiveCallback(client, c.ID, "storage_confirm", 11, s.Owner))
+	p, err := s.archiveHandle(archiveRunPrefix + c.ID)
+	must(t, err)
+	if !strings.Contains(rec.lastMarkup(), "storage_cancel "+c.ID) {
+		t.Fatal("approved run has no cancel control")
+	}
+	s.Users = append(s.Users, 10)
+	s.handle(t.Context(), client, archiveCallback(client, c.ID, "storage_cancel", p.msg, 10))
+	s.handle(t.Context(), client, archiveCallback(client, c.ID, "storage_cancel", 11, s.Owner))
+	still, err := s.request(target.Name)
+	must(t, err)
+	if still.State != "approved" {
+		t.Fatal("invalid callback revoked approval")
+	}
+	s.handle(t.Context(), client, archiveCallback(client, c.ID, "storage_cancel", p.msg, s.Owner))
+	held, err := s.request(target.Name)
+	must(t, err)
+	if held.State != "cancelled" {
+		t.Fatal(held)
+	}
+	if !strings.Contains(rec.lastEdited(), "归档已取消") || rec.editedMarkup[len(rec.editedMarkup)-1] != `{"inline_keyboard":[]}` {
+		t.Fatal(rec.edited, rec.editedMarkup)
+	}
+	if _, err = s.archiveHandle(archiveRunPrefix + c.ID); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal("cancelled card remained interactive", err)
 	}
 }
