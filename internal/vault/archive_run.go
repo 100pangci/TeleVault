@@ -9,9 +9,19 @@ import (
 	"time"
 
 	"github.com/go-telegram/bot"
+	"github.com/go-telegram/bot/models"
 )
 
 const archiveRunPrefix = "progress:"
+
+// finished: 0 active, 1 completed, 2 cancelled awaiting terminal card,
+// 3 cancelled with terminal card delivered. No schema migration is needed.
+const (
+	archiveRunActive = iota
+	archiveRunCompleted
+	archiveRunCancelled
+	archiveRunCancelDelivered
+)
 
 // Track the exact approved set independently of the security grant, which is
 // reduced as receipts are committed. A second explicit approval for the same
@@ -53,12 +63,13 @@ func (s *service) groupedArchiveTask(j job) bool {
 		return false
 	}
 	var grouped int
-	return s.q.QueryRow(`SELECT EXISTS(SELECT 1 FROM archive_run_files WHERE job=?)`, j.ID).Scan(&grouped) == nil && grouped != 0
+	return s.q.QueryRow(`SELECT EXISTS(SELECT 1 FROM archive_run_files f JOIN archive_runs r ON r.id=f.run WHERE f.job=? AND r.finished IN (0,1))`, j.ID).Scan(&grouped) == nil && grouped != 0
 }
 
 type archiveRun struct {
 	id, target string
 	delivered  bool
+	finished   int
 }
 
 type archiveRunStats struct {
@@ -107,6 +118,8 @@ func archiveRunView(lang Lang, run archiveRun, v archiveRunStats) string {
 	}
 	key := "archive_run_wait"
 	switch {
+	case run.finished == archiveRunCancelled:
+		key = "archive_run_cancelled"
 	case v.done():
 		key, percent = "archive_run_complete", 100
 	case v.files > 0 && v.verified == v.files:
@@ -116,17 +129,26 @@ func archiveRunView(lang Lang, run archiveRun, v archiveRunStats) string {
 	case v.approved:
 		key = "archive_run_ready"
 	}
-	if !v.done() {
+	if !v.done() || run.finished == archiveRunCancelled {
 		percent = min(percent, 99)
 	}
 	percent = max(0, min(100, percent))
 	n := percent / 10
 	msg := fmt.Sprintf("%s · %s\n\n%s%s %d%%\n%s\n%s", text(lang, key), archiveShort(run.target, 64), strings.Repeat("█", n), strings.Repeat("░", 10-n), percent,
 		text(lang, "archive_run_counts", v.verified, v.files, v.completed, v.tasks), text(lang, "archive_run_bytes", formatBytes(bytes), formatBytes(v.total)))
-	if v.current != "" && !v.done() {
+	if v.current != "" && !v.done() && run.finished != archiveRunCancelled {
 		msg += "\n" + text(lang, "archive_run_current", archiveShort(v.current, 160))
 	}
 	return msg
+}
+
+func archiveRunKeyboard(lang Lang, run archiveRun, terminal bool) *models.InlineKeyboardMarkup {
+	if terminal {
+		return emptyKeyboard()
+	}
+	return &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{
+		{Text: text(lang, "archive_run_cancel"), CallbackData: "storage_cancel " + run.id},
+	}}}
 }
 
 // Deliver/update one bottom progress card per explicitly approved unfinished
@@ -141,14 +163,14 @@ func (s *service) refreshArchiveRuns(ctx context.Context) {
 		return
 	}
 	defer s.promptMu.Unlock()
-	rows, err := s.q.QueryContext(ctx, `SELECT id,target,delivered FROM archive_runs WHERE finished=0 ORDER BY rowid`)
+	rows, err := s.q.QueryContext(ctx, `SELECT id,target,delivered,finished FROM archive_runs WHERE finished IN (0,2) ORDER BY rowid`)
 	if err != nil {
 		return
 	}
 	var runs []archiveRun
 	for rows.Next() {
 		var run archiveRun
-		if err = rows.Scan(&run.id, &run.target, &run.delivered); err != nil {
+		if err = rows.Scan(&run.id, &run.target, &run.delivered, &run.finished); err != nil {
 			rows.Close()
 			return
 		}
@@ -168,14 +190,21 @@ func (s *service) refreshArchiveRuns(ctx context.Context) {
 		if err != nil || v.files == 0 {
 			continue
 		}
+		// Do not publish a final cancellation while the local copy worker
+		// is still releasing its temp file and pinned directory.
+		if run.finished == archiveRunCancelled && v.current != "" {
+			continue
+		}
+		terminal := v.done() || run.finished == archiveRunCancelled
 		msg := archiveRunView(lang, run, v)
+		keys := archiveRunKeyboard(lang, run, terminal)
 		p, err := s.archiveHandle(archiveRunPrefix + run.id)
 		if err == nil {
 			if time.Now().Before(s.archiveEditNotBefore[p.msg]) {
 				continue
 			}
 			if s.archivePromptBuried(p) {
-				if err = s.moveArchivePrompt(ctx, p, msg, emptyKeyboard()); err != nil {
+				if err = s.moveArchivePrompt(ctx, p, msg, keys); err != nil {
 					s.deferArchiveMoveFailure(p.msg, err)
 					continue
 				}
@@ -185,7 +214,7 @@ func (s *service) refreshArchiveRuns(ctx context.Context) {
 				}
 			} else if s.archiveRunText[run.id] != msg {
 				var edited bool
-				edited, err = s.updateArchiveMessage(ctx, p, msg, emptyKeyboard())
+				edited, err = s.updateArchiveMessage(ctx, p, msg, keys)
 				if err != nil {
 					s.deferArchiveMoveFailure(p.msg, err)
 					continue
@@ -200,7 +229,7 @@ func (s *service) refreshArchiveRuns(ctx context.Context) {
 				continue
 			}
 			sendCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			m, sendErr := s.bot.SendMessage(sendCtx, &bot.SendMessageParams{ChatID: s.Owner, Text: msg, ReplyMarkup: emptyKeyboard()})
+			m, sendErr := s.bot.SendMessage(sendCtx, &bot.SendMessageParams{ChatID: s.Owner, Text: msg, ReplyMarkup: keys})
 			cancel()
 			if sendErr != nil || m == nil || m.ID <= 0 {
 				var limited *bot.TooManyRequestsError
@@ -220,12 +249,12 @@ func (s *service) refreshArchiveRuns(ctx context.Context) {
 		s.archiveRunText[run.id] = msg
 		// Keep the final Telegram message visible as the batch's receipt. Drop
 		// only its live handle, so restarts cannot send another completion.
-		if !run.delivered || v.done() {
-			if err = s.finishRunDelivery(ctx, run, p, v.done()); err != nil {
+		if !run.delivered || terminal {
+			if err = s.finishRunDelivery(ctx, run, p, terminal); err != nil {
 				continue
 			}
 		}
-		if v.done() {
+		if terminal {
 			delete(s.archiveRunText, run.id)
 			delete(s.archiveEditNotBefore, p.msg)
 		}
@@ -238,7 +267,16 @@ func (s *service) finishRunDelivery(ctx context.Context, run archiveRun, p archi
 		return err
 	}
 	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, `UPDATE archive_runs SET delivered=1,finished=? WHERE id=?`, done, run.id); err != nil {
+	finished := archiveRunActive
+	if done {
+		finished = archiveRunCompleted
+		if run.finished == archiveRunCancelled {
+			finished = archiveRunCancelDelivered
+		}
+	}
+	// A cross-process management cancellation can happen while Telegram
+	// is being updated. Never resurrect an already revoked run.
+	if err = changed(tx.ExecContext(ctx, `UPDATE archive_runs SET delivered=1,finished=? WHERE id=? AND finished=?`, finished, run.id, run.finished)); err != nil {
 		return err
 	}
 	if done {
@@ -257,7 +295,7 @@ func (s *service) cleanGroupedArchiveCards(ctx context.Context) {
 		return
 	}
 	defer s.messageMu.Unlock()
-	rows, err := s.q.QueryContext(ctx, `SELECT DISTINCT j.id,j.msg FROM jobs j JOIN archive_run_files f ON j.id=f.job JOIN archive_runs r ON r.id=f.run WHERE j.user=? AND j.msg>0 AND r.delivered=1 AND f.cleanup_due<=unixepoch() ORDER BY j.msg LIMIT 100`, s.Owner)
+	rows, err := s.q.QueryContext(ctx, `SELECT DISTINCT j.id,j.msg FROM jobs j JOIN archive_run_files f ON j.id=f.job JOIN archive_runs r ON r.id=f.run WHERE j.user=? AND j.msg>0 AND r.delivered=1 AND r.finished IN (0,1) AND f.cleanup_due<=unixepoch() ORDER BY j.msg LIMIT 100`, s.Owner)
 	if err != nil {
 		return
 	}

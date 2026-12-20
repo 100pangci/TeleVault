@@ -156,7 +156,12 @@ test("requests can be approved, declined and retried", async ({ page }) => {
     .filter({ hasText: "req-pending" });
   await pending.getByRole("button", { name: "Confirm" }).click();
   await expect(pending).toContainText("Approved");
-  await expect(pending.getByRole("button")).toHaveCount(0);
+  await expect(pending.getByRole("button", { name: "Cancel archive" })).toBeVisible();
+  await pending.getByRole("button", { name: "Cancel archive" }).click();
+  const cancelled = page.getByTestId("request").filter({ hasText: "Cancelled" });
+  await expect(cancelled).toContainText("Staged files are retained");
+  await cancelled.getByRole("button", { name: "Retry" }).click();
+  await expect(cancelled).toHaveCount(0);
 
   const declined = page
     .getByTestId("request")

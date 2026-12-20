@@ -190,7 +190,7 @@ async function save() {
   else adopt(await api<StorageView>("storage"), true);
   message.value = t("存储目标已保存", "Targets saved", "儲存目標已儲存");
 }
-async function decide(op: "confirm" | "decline" | "retry", id: string) {
+async function decide(op: "confirm" | "decline" | "retry" | "cancel", id: string) {
   const res = await api<StorageView>("storage_" + op, { ID: id });
   if (result(res)) view.value = res;
   else view.value = await api<StorageView>("storage");
@@ -199,7 +199,9 @@ async function decide(op: "confirm" | "decline" | "retry", id: string) {
       ? t("已批准归档", "Archive approved", "已批准歸檔")
       : op === "decline"
         ? t("已拒绝归档", "Archive declined", "已拒絕歸檔")
-        : t("已重新排队", "Archive queued again", "已重新排隊");
+        : op === "cancel"
+          ? t("已请求取消归档，保留暂存文件", "Archive cancellation requested; staging retained", "已請求取消歸檔，保留暫存檔案")
+          : t("已重新排队", "Archive queued again", "已重新排隊");
 }
 function changed(target: StorageTarget) {
   if (!isMount(target.Strategy)) {
@@ -450,7 +452,7 @@ watch(
               {{ t("拒绝", "Decline", "拒絕") }}
             </button>
           </div>
-          <div class="row" v-else-if="request.State === 'declined'">
+          <div class="row" v-else-if="request.State === 'declined' || request.State === 'cancelled'">
             <button
               class="tonal"
               @click="run(() => decide('retry', request.ID), $event)"
@@ -458,6 +460,14 @@ watch(
               {{ t("重试", "Retry", "重試") }}
             </button>
           </div>
+          <div class="row" v-if="request.RunID && request.State !== 'cancelled'">
+            <button class="danger" @click="run(() => decide('cancel', request.RunID!), $event)">
+              {{ t("取消归档", "Cancel archive", "取消歸檔") }}
+            </button>
+          </div>
+          <p v-if="request.State === 'cancelled'">
+            {{ t("剩余归档已停止调度，暂存文件保留；重试需重新确认。", "Remaining archives are held. Staged files are retained; retry requires a new confirmation where configured.", "剩餘歸檔已停止排程，暫存檔案保留；重試需重新確認。") }}
+          </p>
         </article>
       </div>
     </section>

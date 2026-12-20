@@ -337,7 +337,7 @@ func (s *service) Control(ctx context.Context, user int64, id string, action Tas
 		return Task{}, e
 	}
 	if action == ActionArchive && (user == s.Owner || user == 0) {
-		if c, err := s.request(j.Backend); err == nil && c.State == "declined" {
+		if c, err := s.request(j.Backend); err == nil && (c.State == "declined" || c.State == "cancelled") {
 			if err = s.decide(ctx, "storage_retry", c.ID); err != nil {
 				return Task{}, err
 			}

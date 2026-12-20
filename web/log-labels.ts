@@ -48,6 +48,7 @@ const translations: Record<string, [string, string]> = {
   storage_unavailable: ["存储目标不可用", "儲存目標無法使用"],
   storage_space: ["存储目标空间不足", "儲存目標空間不足"],
   storage_save: ["存储目标已保存", "儲存目標已儲存"],
+  archive_cancel: ["已取消归档，保留暂存文件", "已取消歸檔，保留暫存檔案"],
   archive_request: ["已请求归档确认", "已請求歸檔確認"],
   archive_confirm: ["归档请求已批准", "歸檔請求已批准"],
   archive_decline: ["已暂缓归档", "已暫緩歸檔"],

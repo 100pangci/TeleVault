@@ -510,3 +510,30 @@ func TestArchiveMinFree(t *testing.T) {
 		t.Fatalf("destination created without space: %v", err)
 	}
 }
+
+func TestArchiveCancellationDuringCopyRetainsSource(t *testing.T) {
+	f := newArchiveFixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var copied bool
+	raw, err := ArchiveProgress(ctx, f.stage, f.data, f.target, f.status.Identity, f.request, func(written int64) {
+		if written > 0 {
+			copied = true
+			cancel()
+		}
+	})
+	if !copied || !errors.Is(err, context.Canceled) || raw != "" {
+		t.Fatalf("copy was not interrupted: copied=%v receipt=%q err=%v", copied, raw, err)
+	}
+	entries, err := os.ReadDir(f.targetDir)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("cancelled copy left destination files: %v %v", entries, err)
+	}
+	source, err := os.ReadFile(filepath.Join(f.stage, f.task, f.name))
+	if err != nil || string(source) != string(f.content) {
+		t.Fatalf("cancelled copy changed staging: %q %v", source, err)
+	}
+	if raw, err = f.archive(); err != nil || !MatchesReceipt(raw, f.request) {
+		t.Fatalf("retry failed: %q %v", raw, err)
+	}
+}

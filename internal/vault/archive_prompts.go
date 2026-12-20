@@ -141,6 +141,14 @@ func (s *service) decideArchiveCallback(ctx context.Context, b *bot.Bot, m *mode
 	defer s.archiveMu.RUnlock()
 	s.promptMu.Lock()
 	defer s.promptMu.Unlock()
+	if op == "storage_cancel" {
+		// Only the current aggregate progress card may revoke its run.
+		p, err := s.archiveHandle(archiveRunPrefix + request)
+		if err != nil || m == nil || p.msg != m.ID || p.chat != m.Chat.ID || p.bot != b.ID() {
+			return errConflict
+		}
+		return s.decideLocked(ctx, op, request)
+	}
 	p, err := s.archiveHandle(request)
 	if err == nil {
 		if p.msg != m.ID {
