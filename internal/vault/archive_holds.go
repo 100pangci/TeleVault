@@ -38,7 +38,7 @@ func migrateArchiveHolds(tx *sql.Tx) error {
 func (s *service) approvedRun(ctx context.Context, grant string) (string, error) {
 	var run string
 	err := s.q.QueryRowContext(ctx, `SELECT r.id FROM archive_runs r JOIN archive_requests a ON a.target=r.target
-		WHERE r.finished=0 AND a.id=? AND a.state='approved'`, grant).Scan(&run)
+		WHERE r.finished=0 AND a.id=? AND a.state IN ('approved','awaiting_telegram','awaiting_web')`, grant).Scan(&run)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", errConflict
 	}
@@ -67,8 +67,10 @@ func (s *service) cancelArchiveRun(ctx context.Context, run, undoGrant string) e
 		// Recheck after taking the writer lock. A stale undo must never fall
 		// through to ordinary cancellation or revoke a replacement grant.
 		var until int64
-		err = tx.QueryRowContext(ctx, `SELECT write_after_ms FROM archive_requests WHERE target=? AND id=? AND state='approved'`, target, undoGrant).Scan(&until)
-		if errors.Is(err, sql.ErrNoRows) || (err == nil && time.Now().UnixMilli() >= until) {
+		var state string
+		err = tx.QueryRowContext(ctx, `SELECT state,write_after_ms FROM archive_requests WHERE target=? AND id=?
+			AND state IN ('approved','awaiting_telegram','awaiting_web')`, target, undoGrant).Scan(&state, &until)
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && state == "approved" && time.Now().UnixMilli() >= until) {
 			return errConflict
 		}
 		if err != nil {
@@ -81,7 +83,7 @@ func (s *service) cancelArchiveRun(ctx context.Context, run, undoGrant string) e
 	}
 	// The current manifest may include additional, unapproved downloads.
 	// Invalidate it and let the worker rebuild it from eligible jobs only.
-	if _, err = tx.ExecContext(ctx, `DELETE FROM archive_requests WHERE target=? AND state IN ('pending','approved')`, target); err != nil {
+	if _, err = tx.ExecContext(ctx, `DELETE FROM archive_requests WHERE target=? AND state IN ('pending','approved','awaiting_telegram','awaiting_web')`, target); err != nil {
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, `UPDATE jobs SET state='WAITING_FOR_VOLUME',error='archive_held',speed=0,updated=unixepoch()

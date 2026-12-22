@@ -127,6 +127,7 @@ export interface StorageRequest {
   ID: string;
   RunID?: string;
   UndoUntilMS?: number;
+  UndoPending?: "web" | "telegram";
   Target: string;
   Path: string;
   Count: number;

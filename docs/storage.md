@@ -49,9 +49,13 @@ The engine compares `/proc/self/mountinfo`, `statx`, the opened directory's devi
 
 ### Cancelling an approved archive / 取消已批准的归档
 
-Every new `mount_confirm` approval has a five-second undo window. The server stores the deadline with the approval and checks it before starting any file I/O. Telegram and the WebUI show the remaining time and **Undo approval**. Undo holds that batch for explicit retry without writing its remaining files. Restarting the service or refreshing the page keeps the original deadline. Delivery latency can shorten the visible countdown. Direct and automatic targets have no delay.
+Each `mount_confirm` approval waits for the interface where you approved it. For Telegram, the five seconds start after the Bot API accepts the progress card with **Undo approval** (new message or edit). For the WebUI, the server starts the timer when a visible Storage page reports that the button has rendered in view. If you leave before it renders, return to Storage and bring the button into view. No second confirmation is required.
 
-每次批准 `mount_confirm` 归档后，服务器会保留 5 秒撤销时间。Telegram 和网页显示倒计时，点击「撤销批准」会暂停本批次剩余任务，保留暂存文件，等待手动重试。窗口内不会向目标写入文件。重启服务或刷新页面沿用原截止时间，消息传递延迟可能缩短界面显示的倒计时。直接写入和自动挂载策略不增加等待。
+Delivery failures leave writing blocked and are retried. You can undo while waiting or during the countdown. Restarts preserve both the waiting state and an existing deadline. Another tab, a repeated acknowledgement or a refresh cannot extend the window. Telegram acceptance does not establish when your phone displays the message. Direct and automatic targets have no delay.
+
+每次批准 `mount_confirm` 归档后，计时起点取决于批准方式。通过 Telegram 批准时，Bot API 确认带有「撤销批准」按钮的进度卡发送或编辑成功后，才开始计时 5 秒。通过网页批准时，存储页在前台显示并渲染出可见的撤销按钮后，自动通知服务器开始计时。若提前离开页面，回到存储页并滚动到该按钮即可，无需再次确认。
+
+送达失败时系统保持等待并重试。等待期间和倒计时内均可撤销。服务重启会保留等待状态或原截止时间，刷新页面或重复通知不会延长倒计时。Telegram 接口确认成功后，手机端仍可能存在同步延迟。直接写入和自动挂载策略不增加等待。
 
 Use **Cancel archive batch** on the Telegram progress card or in WebUI Archive requests. Only unfinished jobs in that approved batch are held across remounts and restarts. Other jobs and new downloads on the same target remain eligible for their own confirmation. An in-flight copy stops cooperatively. A file already at atomic commit may remain at its destination. Verified receipts and staging for unfinished jobs are retained. Once the last receipt is recorded, the batch finishes normally.
 

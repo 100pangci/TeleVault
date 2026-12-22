@@ -77,6 +77,7 @@ type archiveRunStats struct {
 	total, verifiedBytes, copied      int64
 	current                           string
 	grant                             string
+	delivery                          string
 	undoSeconds                       int
 }
 
@@ -89,15 +90,20 @@ func (s *service) archiveRunStats(ctx context.Context, run archiveRun) (archiveR
 	var until int64
 	err := s.q.QueryRowContext(ctx, `SELECT count(*),count(f.receipt),count(DISTINCT r.job),count(DISTINCT CASE WHEN j.state='COMPLETED' THEN r.job END),
 		COALESCE(sum(r.size),0),COALESCE(sum(CASE WHEN f.receipt IS NOT NULL THEN r.size ELSE 0 END),0),
-		COALESCE(a.id,''),COALESCE(a.write_after_ms,0)
+		COALESCE(a.id,''),COALESCE(a.state,''),COALESCE(a.write_after_ms,0)
 		FROM archive_run_files r LEFT JOIN files f ON f.job=r.job AND f.name=r.name AND f.sha=r.sha AND f.size=r.size
 		LEFT JOIN jobs j ON j.id=r.job
-		LEFT JOIN archive_requests a ON a.target=? AND a.state='approved' WHERE r.run=?`, run.target, run.id).Scan(&v.files, &v.verified, &v.tasks, &v.completed, &v.total, &v.verifiedBytes, &v.grant, &until)
+		LEFT JOIN archive_requests a ON a.target=? AND a.state IN ('approved','awaiting_telegram','awaiting_web') WHERE r.run=?`, run.target, run.id).Scan(&v.files, &v.verified, &v.tasks, &v.completed, &v.total, &v.verifiedBytes, &v.grant, &v.delivery, &until)
 	if err != nil {
 		return v, err
 	}
-	if remaining := until - time.Now().UnixMilli(); run.finished == archiveRunActive && remaining > 0 && v.files > v.verified {
-		v.undoSeconds = min(5, int((remaining+999)/1000))
+	if run.finished == archiveRunActive && v.files > v.verified {
+		if v.delivery == awaitingTelegram {
+			// The initial message itself carries the five-second label.
+			v.undoSeconds = int(archiveUndoWindow / time.Second)
+		} else if remaining := until - time.Now().UnixMilli(); remaining > 0 {
+			v.undoSeconds = min(5, int((remaining+999)/1000))
+		}
 	}
 	// The worker publishes current copy bytes atomically. Count them only for
 	// a matching, not-yet-receipted file in this run (never a different job).
@@ -132,6 +138,8 @@ func archiveRunView(lang Lang, run archiveRun, v archiveRunStats) string {
 		key = "archive_run_finishing"
 	case v.current != "":
 		key = "archive_run_active"
+	case v.delivery == awaitingWeb:
+		key = "archive_wait_web"
 	case v.grant != "":
 		key = "archive_run_ready"
 	}
@@ -157,7 +165,7 @@ func archiveRunKeyboard(lang Lang, run archiveRun, v archiveRunStats, terminal b
 		return emptyKeyboard()
 	}
 	button := models.InlineKeyboardButton{Text: text(lang, "archive_run_cancel"), CallbackData: "storage_cancel " + run.id}
-	if v.undoSeconds > 0 && v.current == "" {
+	if (v.undoSeconds > 0 || v.delivery == awaitingWeb) && v.current == "" {
 		button = models.InlineKeyboardButton{Text: text(lang, "archive_undo"), CallbackData: "storage_undo " + v.grant}
 	}
 	return &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{button}}}
@@ -211,6 +219,7 @@ func (s *service) refreshArchiveRuns(ctx context.Context) {
 		msg := archiveRunView(lang, run, v)
 		keys := archiveRunKeyboard(lang, run, v, terminal)
 		cacheKey := msg + "\x00" + v.grant
+		needsAck := v.delivery == awaitingTelegram && v.undoSeconds > 0 && v.current == ""
 		p, err := s.archiveHandle(archiveRunPrefix + run.id)
 		if err == nil {
 			if time.Now().Before(s.archiveEditNotBefore[p.msg]) {
@@ -225,7 +234,7 @@ func (s *service) refreshArchiveRuns(ctx context.Context) {
 				if err != nil {
 					continue
 				}
-			} else if s.archiveRunText[run.id] != cacheKey {
+			} else if needsAck || s.archiveRunText[run.id] != cacheKey {
 				var edited bool
 				edited, err = s.updateArchiveMessage(ctx, p, msg, keys)
 				if err != nil {
@@ -258,6 +267,17 @@ func (s *service) refreshArchiveRuns(ctx context.Context) {
 			}
 		} else if err != nil {
 			continue
+		}
+		// All paths here with needsAck have sent, moved or edited the
+		// actionable card and persisted its handle. A cache hit cannot arm it.
+		if needsAck {
+			if _, err = s.startArchiveUndo(ctx, v.grant, awaitingTelegram); err != nil {
+				continue
+			}
+			select {
+			case s.storageChanged <- struct{}{}:
+			default:
+			}
 		}
 		s.archiveRunText[run.id] = cacheKey
 		// Keep the final Telegram message visible as the batch's receipt. Drop

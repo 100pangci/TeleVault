@@ -8,6 +8,7 @@ import {
   ListChecks,
   FileBox,
 } from "lucide-vue-next";
+import ArchiveUndoButton from "./ArchiveUndoButton.vue";
 import CapacityField from "./CapacityField.vue";
 import SelectField from "./SelectField.vue";
 import StatusBadge from "./StatusBadge.vue";
@@ -83,6 +84,19 @@ watch(
   },
   { immediate: true },
 );
+function undoReady(id: string, until: number, now: number) {
+  const report = view.value;
+  if (!report) return;
+  const request = report.Requests.find((r) => r.ID === id && r.UndoPending === "web");
+  if (!request) return;
+  view.value = {
+    ...report,
+    ServerNowMS: now,
+    Requests: report.Requests.map((r) =>
+      r === request ? { ...r, UndoPending: undefined, UndoUntilMS: until } : r,
+    ),
+  };
+}
 function undoSeconds(r: StorageRequest) {
   if (r.State !== "approved" || !r.UndoUntilMS) return 0;
   return Math.max(0, Math.min(5, Math.ceil((r.UndoUntilMS - serverNow.value) / 1000)));
@@ -497,11 +511,20 @@ watch(
               {{ t("重试", "Retry", "重試") }}
             </button>
           </div>
-          <div class="row" v-if="undoSeconds(request)">
-            <button @click="run(() => decide('undo', request.ID), $event)">
-              {{ t("撤销批准", "Undo approval", "撤銷批准") }}
-            </button>
-            <span role="timer">
+          <div class="row" v-if="request.UndoPending || undoSeconds(request)">
+            <ArchiveUndoButton
+              :grant="request.ID"
+              :awaiting-render="request.UndoPending === 'web'"
+              @ready="undoReady"
+              @click="run(() => decide('undo', request.ID), $event)"
+            />
+            <span v-if="request.UndoPending === 'telegram'">
+              {{ t("等待 Telegram 送达撤销按钮", "Waiting for Telegram delivery", "等待 Telegram 送達撤銷按鈕") }}
+            </span>
+            <span v-else-if="request.UndoPending">
+              {{ t("等待计时开始，文件尚未写入", "Waiting to start the timer. No files written.", "等待計時開始，檔案尚未寫入") }}
+            </span>
+            <span v-else role="timer">
               {{ t(
                 `将在 ${undoSeconds(request)} 秒后开始归档`,
                 `Archiving starts in ${undoSeconds(request)} s`,

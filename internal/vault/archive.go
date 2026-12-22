@@ -14,7 +14,11 @@ import (
 	"time"
 )
 
-const archiveUndoWindow = 5 * time.Second
+const (
+	archiveUndoWindow = 5 * time.Second
+	awaitingTelegram  = "awaiting_telegram"
+	awaitingWeb       = "awaiting_web"
+)
 
 var errArchiveGrace = errors.New("archive approval can still be undone")
 
@@ -171,6 +175,7 @@ func (s *service) pending(name string) (batch, error) {
 type confirmation struct {
 	ID, Target, Path, State string
 	RunID                   string `json:",omitempty"`
+	UndoPending             string `json:",omitempty"`
 	UndoUntilMS             int64  `json:",omitempty"`
 	Count                   int
 	Bytes, Free             int64
@@ -213,6 +218,9 @@ func (s *service) authorize(ctx context.Context, t storage.Target, st storage.St
 		s.eventsLog.emit("archive_request", "")
 		c = next
 	}
+	if c.State == awaitingTelegram || c.State == awaitingWeb {
+		return errArchiveGrace
+	}
 	if c.State == "approved" {
 		// An approval may predate the aggregate progress feature; reconstruct
 		// only the remaining manifest which still matches the approved grant.
@@ -247,10 +255,10 @@ func (s *service) decide(ctx context.Context, op, id string) error {
 	defer s.archiveMu.RUnlock()
 	s.promptMu.Lock()
 	defer s.promptMu.Unlock()
-	return s.decideLocked(ctx, op, id)
+	return s.decideLocked(ctx, op, id, awaitingWeb)
 }
 
-func (s *service) decideLocked(ctx context.Context, op, id string) error {
+func (s *service) decideLocked(ctx context.Context, op, id, delivery string) error {
 	if op == "storage_cancel" {
 		return s.cancelArchiveRun(ctx, id, "")
 	}
@@ -273,6 +281,7 @@ func (s *service) decideLocked(ctx context.Context, op, id string) error {
 		return invalid
 	}
 	stmt := `UPDATE archive_requests SET state='declined' WHERE id=? AND state='pending'`
+	args := []any{id}
 	var approved batch
 	switch op {
 	case "storage_confirm":
@@ -290,7 +299,10 @@ func (s *service) decideLocked(ctx context.Context, op, id string) error {
 			return errStorage
 		}
 		approved = b
-		stmt = `UPDATE archive_requests SET state='approved' WHERE id=? AND state='pending'`
+		// The origin is selected by the authenticated handler. A waiting
+		// approval has no write authority, including after process recovery.
+		stmt = `UPDATE archive_requests SET state=?,write_after_ms=0 WHERE id=? AND state='pending'`
+		args = []any{delivery, id}
 	case "storage_decline":
 	case "storage_retry":
 		stmt = `DELETE FROM archive_requests WHERE id=? AND state='declined'`
@@ -302,7 +314,7 @@ func (s *service) decideLocked(ctx context.Context, op, id string) error {
 		return e
 	}
 	defer tx.Rollback()
-	if e = changed(tx.Exec(stmt, id)); e != nil {
+	if e = changed(tx.Exec(stmt, args...)); e != nil {
 		return e
 	}
 	if len(approved) > 0 {
@@ -312,14 +324,6 @@ func (s *service) decideLocked(ctx context.Context, op, id string) error {
 	}
 	if _, e = tx.Exec(`UPDATE jobs SET due=0 WHERE backend=? AND state='WAITING_FOR_VOLUME'`, name); e != nil {
 		return e
-	}
-	if len(approved) > 0 {
-		// Start the window after recording all members, just before commit.
-		// Round up so truncating to milliseconds never shortens five seconds.
-		until := time.Now().Add(archiveUndoWindow).UnixMilli() + 1
-		if e = changed(tx.ExecContext(ctx, `UPDATE archive_requests SET write_after_ms=? WHERE id=? AND state='approved'`, until, id)); e != nil {
-			return e
-		}
 	}
 	if e = tx.Commit(); e != nil {
 		return e
@@ -334,6 +338,50 @@ func (s *service) decideLocked(ctx context.Context, op, id string) error {
 	}
 	return nil
 }
+
+// startArchiveUndo is called only after delivery of the undo control. Use
+// the grant ID, since a progress card may be reused across approvals. The
+// first matching acknowledgement wins. Retried responses never extend it.
+func (s *service) startArchiveUndo(ctx context.Context, id, delivery string) (int64, error) {
+	if delivery != awaitingWeb && delivery != awaitingTelegram {
+		return 0, invalid
+	}
+	tx, err := s.q.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	// Acquire the SQLite writer lock before sampling time. Both updates
+	// commit together, so no reader sees an approval with a zero deadline.
+	res, err := tx.ExecContext(ctx, `UPDATE archive_requests SET state='approved'
+		WHERE id=? AND state=? AND write_after_ms=0
+		AND EXISTS(SELECT 1 FROM archive_runs WHERE target=archive_requests.target AND finished=0)`, id, delivery)
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	if n == 0 {
+		var original int64
+		err = tx.QueryRowContext(ctx, `SELECT write_after_ms FROM archive_requests
+			WHERE id=? AND state='approved' AND write_after_ms>0`, id).Scan(&original)
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, errConflict
+		}
+		return original, err
+	}
+	until := time.Now().Add(archiveUndoWindow).UnixMilli() + 1
+	if err = changed(tx.ExecContext(ctx, `UPDATE archive_requests SET write_after_ms=? WHERE id=?`, until, id)); err != nil {
+		return 0, err
+	}
+	if err = tx.Commit(); err != nil {
+		return 0, err
+	}
+	return until, nil
+}
+
 func (s *service) commitFile(ctx context.Context, r storage.Request) error {
 	s.archiveMu.RLock()
 	defer s.archiveMu.RUnlock()

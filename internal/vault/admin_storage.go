@@ -128,11 +128,18 @@ func (s *service) storageView() (storageReport, error) {
 		if e != nil {
 			return v, e
 		}
+		switch c.State {
+		case awaitingWeb:
+			c.State, c.UndoPending = "approved", "web"
+		case awaitingTelegram:
+			c.State, c.UndoPending = "approved", "telegram"
+		}
 		valid := !missing && st.Identity == c.identity && (c.State == "declined" || c.manifest == b.hash())
 		if active.ID != "" {
-			if !valid && c.State == "approved" && c.UndoUntilMS > time.Now().UnixMilli() {
+			if !valid && c.State == "approved" && (c.UndoPending != "" || c.UndoUntilMS > time.Now().UnixMilli()) {
 				// Show only the approved members if another download just arrived.
-				active.ID, active.RunID, active.State, active.UndoUntilMS = c.ID, active.ID, c.State, c.UndoUntilMS
+				active.ID, active.RunID, active.State = c.ID, active.ID, c.State
+				active.UndoPending, active.UndoUntilMS = c.UndoPending, c.UndoUntilMS
 				v.Requests = append(v.Requests, active)
 			} else if valid && c.State == "approved" {
 				c.RunID = active.ID

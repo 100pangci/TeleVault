@@ -179,7 +179,7 @@ func (s *service) decideArchiveCallback(ctx context.Context, b *bot.Bot, m *mode
 	} else {
 		return err
 	}
-	return s.decideLocked(ctx, op, request)
+	return s.decideLocked(ctx, op, request, awaitingTelegram)
 }
 
 func telegramBadRequest(err error, fragment string) bool {
