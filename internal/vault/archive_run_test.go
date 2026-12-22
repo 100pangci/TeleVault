@@ -156,7 +156,7 @@ func TestArchiveRunDeliveryFailureAndOldTaskCardFallback(t *testing.T) {
 		t.Fatal(j, rec.edited, rec.editedMarkup)
 	}
 	// A stale individual card cannot trigger a new archive action.
-	m := &models.Message{ID: 3, From: &models.User{ID: client.ID()}, Chat: models.Chat{ID: s.Owner, Type: models.ChatTypePrivate}, ReplyMarkup: buttons(job{ID: j.ID, State: StateStaged}, LangHans)}
+	m := &models.Message{ID: 3, From: &models.User{ID: client.ID()}, Chat: models.Chat{ID: s.Owner, Type: models.ChatTypePrivate}, ReplyMarkup: buttons(job{ID: j.ID, State: StateStaged}, LangHans, s.Owner)}
 	restarted.handle(t.Context(), client, &models.Update{CallbackQuery: &models.CallbackQuery{ID: "old", From: models.User{ID: s.Owner}, Data: "archive " + j.ID, Message: models.MaybeInaccessibleMessage{Type: models.MaybeInaccessibleMessageTypeMessage, Message: m}}})
 	if strings.Contains(rec.answered[len(rec.answered)-1], "已触发归档") {
 		t.Fatal(rec.answered)

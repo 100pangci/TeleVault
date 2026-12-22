@@ -67,6 +67,7 @@ var errorKeys = map[ErrorCode]string{
 	CodeConfirm:      "err_confirm",
 	CodeDeclined:     "err_declined",
 	CodeArchiveHeld:  "err_held",
+	CodeRefused:      "err_refused",
 	CodeDownload:     "err_download",
 	CodeRetryLimit:   "err_retry_limit",
 	CodeCleanup:      "err_cleanup",
@@ -141,7 +142,7 @@ func stateLabel(l Lang, s State) string {
 
 // Waiting for an owner decision is not a storage failure.
 func isArchiveWait(code ErrorCode) bool {
-	return code == CodeConfirm || code == CodeDeclined || code == CodeArchiveHeld
+	return code == CodeConfirm || code == CodeDeclined || code == CodeArchiveHeld || code == CodeRefused
 }
 
 func taskStateLabel(l Lang, t Task) string {
@@ -149,6 +150,8 @@ func taskStateLabel(l Lang, t Task) string {
 		switch t.Error {
 		case CodeConfirm:
 			return text(l, "wait_confirm")
+		case CodeRefused:
+			return text(l, "wait_refused")
 		case CodeArchiveHeld:
 			return text(l, "wait_held")
 		case CodeDeclined:
@@ -167,7 +170,8 @@ Dates may also be YYYY-MM-DD (UTC)
 /tasks [STATE] list tasks; /task TASK_ID details
 /pause /resume /cancel /retry /archive TASK_ID
 /clean TASK_ID [TASK_ID...] remove staging for failed or cancelled tasks
-/archive_all — request archiving for all staged tasks (owner only). Files for each confirmation-required target are grouped into one updated message.
+/refuse TASK_ID — keep this task staged and exclude it from Archive all (owner only).
+/archive_all — request archiving for eligible staged tasks (owner only).
 /queue /status /storage /flush /node /language`,
 
 		"archive_batch_title":   "Archive to %s?",
@@ -212,6 +216,8 @@ Dates may also be YYYY-MM-DD (UTC)
 		"wait_confirm":     "Awaiting archive confirmation",
 		"wait_declined":    "Archive deferred",
 		"err_held":         "Batch cancelled. Staged files are retained until retry.",
+		"wait_refused":     "Archive refused",
+		"err_refused":      "Staged files retained. Archive all skips this task. Choose Archive now to include it again.",
 		"wait_held":        "Batch cancelled",
 		"err_download":     "Download failed; retrying automatically.",
 		"err_retry_limit":  "Too many failed attempts. The task stopped. Retry or clean staging.",
@@ -247,6 +253,7 @@ Dates may also be YYYY-MM-DD (UTC)
 		"ok_resume":        "Task resumed: %s",
 		"ok_cancel":        "Task cancelled: %s",
 		"ok_retry":         "Task queued for retry: %s",
+		"ok_refuse":        "Archive refused for %s. Staged files retained.",
 		"ok_archive":       "Archive requested: %s",
 		"ok_store_confirm": "Archive approved.",
 		"ok_store_decline": "Archive postponed.",
@@ -258,6 +265,7 @@ Dates may also be YYYY-MM-DD (UTC)
 		"button_resume":    "Resume",
 		"button_cancel":    "Cancel",
 		"button_retry":     "Retry",
+		"button_refuse":    "Refuse archive",
 		"button_archive":   "Archive now",
 		"button_clean":     "Clean staging",
 	},
@@ -269,7 +277,8 @@ Dates may also be YYYY-MM-DD (UTC)
 /tasks [状态] 任务列表；/task 任务ID 详情
 /pause /resume /cancel /retry /archive 任务ID
 /clean 任务ID [任务ID...] 清理失败或取消任务的暂存文件
-/archive_all 全部归档（仅主人）；需要确认的目标会将所有已暂存文件自动合并到一条更新的消息中。
+/refuse 任务ID 拒绝归档，保留暂存文件（仅主人）
+/archive_all 全部归档，跳过单独拒绝的任务（仅主人）
 /queue /status /storage /flush /node /language`,
 
 		"archive_batch_title":   "归档到 %s？",
@@ -314,6 +323,8 @@ Dates may also be YYYY-MM-DD (UTC)
 		"wait_confirm":     "等待确认归档",
 		"wait_declined":    "已暂缓归档",
 		"err_held":         "本批次归档已取消，暂存文件保留，可单独重试。",
+		"wait_refused":     "已拒绝归档",
+		"err_refused":      "已保留暂存文件。「全部归档」会跳过此任务，点「立即归档」可恢复。",
 		"wait_held":        "本批次已取消",
 		"err_download":     "下载失败，将自动重试。",
 		"err_retry_limit":  "下载失败次数过多，任务已停止。可重试或清理暂存。",
@@ -349,6 +360,7 @@ Dates may also be YYYY-MM-DD (UTC)
 		"ok_resume":        "已继续任务 %s",
 		"ok_cancel":        "已取消任务 %s",
 		"ok_retry":         "已重新排队任务 %s",
+		"ok_refuse":        "已拒绝归档 %s，暂存文件保留。",
 		"ok_archive":       "已触发归档 %s",
 		"ok_store_confirm": "已确认归档。",
 		"ok_store_decline": "已暂缓归档。",
@@ -360,6 +372,7 @@ Dates may also be YYYY-MM-DD (UTC)
 		"button_resume":    "继续",
 		"button_cancel":    "取消",
 		"button_retry":     "重试",
+		"button_refuse":    "拒绝归档",
 		"button_archive":   "立即归档",
 		"button_clean":     "清理暂存",
 	},
@@ -371,7 +384,8 @@ Dates may also be YYYY-MM-DD (UTC)
 /tasks [狀態] 任務列表；/task 任務ID 詳情
 /pause /resume /cancel /retry /archive 任務ID
 /clean 任務ID [任務ID...] 清理失敗或取消任務的暫存檔案
-/archive_all 全部歸檔（僅擁有者）；需要確認的目標會將所有已暫存檔案自動合併到一則更新的訊息中。
+/refuse 任務ID 拒絕歸檔，保留暫存檔案（僅擁有者）
+/archive_all 全部歸檔，跳過單獨拒絕的任務（僅擁有者）
 /queue /status /storage /flush /node /language`,
 
 		"archive_batch_title":   "歸檔到 %s？",
@@ -416,6 +430,8 @@ Dates may also be YYYY-MM-DD (UTC)
 		"wait_confirm":     "等待確認歸檔",
 		"wait_declined":    "已暫緩歸檔",
 		"err_held":         "本批次歸檔已取消，暫存檔案保留，可單獨重試。",
+		"wait_refused":     "已拒絕歸檔",
+		"err_refused":      "已保留暫存檔案。「全部歸檔」會跳過此任務，點「立即歸檔」可恢復。",
 		"wait_held":        "本批次已取消",
 		"err_download":     "下載失敗，將自動重試。",
 		"err_retry_limit":  "下載失敗次數過多，任務已停止。可重試或清理暫存。",
@@ -451,6 +467,7 @@ Dates may also be YYYY-MM-DD (UTC)
 		"ok_resume":        "已繼續任務 %s",
 		"ok_cancel":        "已取消任務 %s",
 		"ok_retry":         "已重新排隊任務 %s",
+		"ok_refuse":        "已拒絕歸檔 %s，暫存檔案保留。",
 		"ok_archive":       "已觸發歸檔 %s",
 		"ok_store_confirm": "已確認歸檔。",
 		"ok_store_decline": "已暫緩歸檔。",
@@ -462,6 +479,7 @@ Dates may also be YYYY-MM-DD (UTC)
 		"button_resume":    "繼續",
 		"button_cancel":    "取消",
 		"button_retry":     "重試",
+		"button_refuse":    "拒絕歸檔",
 		"button_archive":   "立即歸檔",
 		"button_clean":     "清理暫存",
 	},

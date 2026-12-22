@@ -151,7 +151,7 @@ func TestBotDuplicateTaskKeepsCanonicalCard(t *testing.T) {
 	if rec.editedIDs[last] != msg || rec.editedMarkup[last] != `{"inline_keyboard":[]}` || !strings.Contains(rec.edited[last], "Completed") {
 		t.Fatalf("completed card retained controls: %v %v %v", rec.editedIDs, rec.editedMarkup, rec.edited)
 	}
-	if buttons(job{ID: id, State: StateCancelled, Cleaning: true}, LangEN) != nil {
+	if buttons(job{ID: id, State: StateCancelled, Cleaning: true}, LangEN, 9) != nil {
 		t.Fatal("cleanup-in-progress card offers an illegal retry")
 	}
 }

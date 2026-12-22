@@ -288,6 +288,41 @@ test("archive decisions are localized separately from genuine storage errors", a
   await expect(offline).toContainText("儲存服務無法使用");
 });
 
+test("refuse one deferred task in Tasks and restore only by explicit retry", async ({ page }) => {
+  const batch = page.getByTestId("request").filter({ hasText: "req-decline" });
+  await batch.getByRole("button", { name: "Decline" }).click();
+  await expect(batch).toContainText("Declined");
+  await nav(page, "Tasks");
+  const entry = page.locator(".task-entry").filter({ hasText: "declined-task" });
+  await entry.locator("summary").click();
+  await expect(entry).toContainText("deferred.mp4");
+  await expect(entry.getByRole("button", { name: "Refuse archive" })).toBeVisible();
+  await chooseSelect(page, page.getByLabel("Language"), "zh-TW");
+  await expect(entry.getByRole("button", { name: "拒絕歸檔" })).toBeVisible();
+  await chooseSelect(page, page.getByLabel("Language"), "zh-CN");
+  await expect(entry.locator("summary")).toContainText("已暂缓归档");
+  const refuse = entry.getByRole("button", { name: "拒绝归档", exact: true });
+  const archive = entry.getByRole("button", { name: "立即归档", exact: true });
+  await expect(archive).toBeVisible();
+  await expect(refuse).toBeVisible();
+  await entry.screenshot({ path: test.info().outputPath("task-refuse-zh.png") });
+  await refuse.click();
+  await expect(entry.locator("summary")).toContainText("已拒绝归档");
+  await expect(refuse).toHaveCount(0);
+  await expect(entry).toContainText("deferred.mp4");
+  await expect(entry.locator("[role=alert]")).toHaveCount(0);
+  await chooseSelect(page, page.getByLabel("Language"), "en");
+  await page.getByRole("button", { name: "Archive all", exact: true }).click();
+  const response = page.waitForResponse((r) => r.url().endsWith("/api/tasks/archive_all"));
+  await page.getByRole("dialog").getByRole("button", { name: "Confirm action" }).click();
+  expect(await (await response).json()).toEqual({ Tasks: 3, Files: 2, Targets: 2 });
+  await expect(entry.locator("summary")).toContainText("Archive refused");
+  await entry.getByRole("button", { name: "Archive now" }).click();
+  await expect(entry.getByRole("button", { name: "Refuse archive" })).toBeVisible();
+  await expect(entry.locator("summary")).not.toContainText("Archive refused");
+  await expect(entry).toContainText("deferred.mp4");
+});
+
 test("archive all operates across task filters without approving mounts", async ({
   page,
 }) => {
@@ -318,7 +353,7 @@ test("archive all operates across task filters without approving mounts", async 
     .click();
   expect(await (await response).json()).toEqual({
     Tasks: 4,
-    Files: 2,
+    Files: 3,
     Targets: 3,
   });
   await expect(page.getByRole("status")).toContainText(

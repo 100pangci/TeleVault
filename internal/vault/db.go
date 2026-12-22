@@ -38,7 +38,10 @@ type file struct {
 	Size      int64
 }
 
-type taskCounts struct{ Files, Archived, Cleaned int }
+type taskCounts struct {
+	Files, Archived, Cleaned int
+	CanRefuse                bool
+}
 
 const appID = 1414941780
 const schemaVersion = 3
@@ -47,7 +50,7 @@ const columns = "id,state,backend,user,bytes,total,msg,attempts,source,error,spe
 const taskColumns = columns + `,
  (SELECT COUNT(*) FROM files WHERE job=jobs.id),
  (SELECT COUNT(*) FROM files WHERE job=jobs.id AND receipt IS NOT NULL),
- (SELECT COUNT(*) FROM files WHERE job=jobs.id AND cleaned<>0)`
+ (SELECT COUNT(*) FROM files WHERE job=jobs.id AND cleaned<>0),` + canRefuseArchive
 
 func scan(r interface{ Scan(...any) error }) (job, error) {
 	var j job
@@ -71,7 +74,7 @@ func scanTaskRow(r interface{ Scan(...any) error }) (job, taskCounts, error) {
 	var b []byte
 	var state, code string
 	var cleaned int
-	e := r.Scan(&j.ID, &state, &j.Backend, &j.User, &j.Bytes, &j.Total, &j.Msg, &j.Attempts, &b, &code, &j.Speed, &cleaned, &j.Created, &j.Updated, &j.CancelledAt, &j.CleaningAt, &c.Files, &c.Archived, &c.Cleaned)
+	e := r.Scan(&j.ID, &state, &j.Backend, &j.User, &j.Bytes, &j.Total, &j.Msg, &j.Attempts, &b, &code, &j.Speed, &cleaned, &j.Created, &j.Updated, &j.CancelledAt, &j.CleaningAt, &c.Files, &c.Archived, &c.Cleaned, &c.CanRefuse)
 	if e == nil {
 		j.State = State(state)
 		j.Error = ErrorCode(code)
@@ -251,7 +254,7 @@ func (q queue) claim(archive bool) (job, error) {
 	var args []any
 	if archive {
 		// Keep the last reason until completion so unchanged retries do not edit the same Bot message.
-		query = `UPDATE jobs SET state='ARCHIVING',speed=0,updated=unixepoch() WHERE id=(SELECT id FROM jobs WHERE state IN ('STAGED','WAITING_FOR_VOLUME') AND due<=unixepoch() AND NOT EXISTS(SELECT 1 FROM archive_holds WHERE job=jobs.id)
+		query = `UPDATE jobs SET state='ARCHIVING',speed=0,updated=unixepoch() WHERE id=(SELECT id FROM jobs WHERE state IN ('STAGED','WAITING_FOR_VOLUME') AND due<=unixepoch() AND error<>'archive_refused' AND NOT EXISTS(SELECT 1 FROM archive_holds WHERE job=jobs.id)
 			AND NOT EXISTS(SELECT 1 FROM archive_requests WHERE target=jobs.backend AND
 				(state IN ('awaiting_web','awaiting_telegram') OR (state='approved' AND write_after_ms>?)))
 			ORDER BY due,seq LIMIT 1)`
@@ -282,8 +285,19 @@ func (q queue) controlTask(ctx context.Context, user int64, id string, action Ta
 		r, e = q.ExecContext(ctx, `UPDATE jobs SET state='QUEUED',attempts=0,due=0,error='',cleaned=0,speed=0,cancelled_at=0,updated=unixepoch()
  WHERE id=? AND state IN ('FAILED','CANCELLED') AND cleaned<>2
  AND NOT EXISTS(SELECT 1 FROM jobs AS other WHERE other.key=jobs.key AND other.id<>jobs.id AND other.state NOT IN ('FAILED','CANCELLED'))`, id)
+	case ActionRefuse:
+		if user != 0 {
+			return job{}, fail(CodeUnauthorized, errUnauthorized)
+		}
+		if e = q.refuseArchive(ctx, id); e != nil {
+			return job{}, e
+		}
+		return q.getOwned(ctx, user, id)
 	case ActionArchive:
-		r, e = q.ExecContext(ctx, `UPDATE jobs SET due=0,updated=unixepoch() WHERE id=? AND state IN ('STAGED','WAITING_FOR_VOLUME') AND NOT EXISTS(SELECT 1 FROM archive_holds WHERE job=jobs.id)`, id)
+		r, e = q.ExecContext(ctx, `UPDATE jobs SET due=0,updated=unixepoch(),
+			error=CASE WHEN error='archive_refused' THEN '' ELSE error END
+			WHERE id=? AND state IN ('STAGED','WAITING_FOR_VOLUME') AND (error<>'archive_refused' OR ?=0)
+			AND NOT EXISTS(SELECT 1 FROM archive_holds WHERE job=jobs.id)`, id, user)
 	default:
 		return job{}, fail(CodeInvalid, invalid)
 	}

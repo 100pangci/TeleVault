@@ -57,7 +57,8 @@ const actions: Record<string, string[]> = {
   STAGED: ["archive"],
   WAITING_FOR_VOLUME: ["archive"],
 };
-function options(state: string) {
+function options({ state, can_refuse }: Task) {
+  if (can_refuse) return ["archive", "refuse"];
   return (
     actions[state] ||
     (["QUEUED", "RESOLVING", "DOWNLOADING", "RETRY_WAIT"].includes(state)
@@ -114,7 +115,9 @@ async function act(op: string, id = "") {
     return;
   await api("tasks/" + op, { ID: id, Value: link.value });
   if (op === "submit") link.value = "";
-  message.value = t("操作成功", "Done");
+  message.value = op === "refuse"
+    ? t("已拒绝归档，暂存文件已保留", "Archive refused. Staged files retained.", "已拒絕歸檔，暫存檔案已保留")
+    : t("操作成功", "Done");
   await load(page.value);
   if (id) await detail(id);
 }
@@ -234,9 +237,9 @@ async function act(op: string, id = "") {
         </div>
         <div class="row">
           <button
-            v-for="op in options(j.state)"
+            v-for="op in options(j)"
             :key="op"
-            :class="['cancel', 'clean'].includes(op) ? 'danger' : 'tonal'"
+            :class="['cancel', 'clean', 'refuse'].includes(op) ? 'danger' : 'tonal'"
             @click="run(() => act(op, j.id), $event)"
           >
             {{ text(op) }}

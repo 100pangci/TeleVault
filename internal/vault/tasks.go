@@ -73,6 +73,7 @@ const (
 	ActionCancel  TaskAction = "cancel"
 	ActionRetry   TaskAction = "retry"
 	ActionArchive TaskAction = "archive"
+	ActionRefuse  TaskAction = "refuse"
 )
 
 // ErrorCode is a stable failure reason that can be localized by any frontend.
@@ -91,6 +92,7 @@ const (
 	CodeConfirm      ErrorCode = "confirm"
 	CodeDeclined     ErrorCode = "declined"
 	CodeArchiveHeld  ErrorCode = "archive_held"
+	CodeRefused      ErrorCode = "archive_refused"
 	CodeDownload     ErrorCode = "download"
 	CodeRetryLimit   ErrorCode = "retry_limit"
 	CodeCleanup      ErrorCode = "cleanup"
@@ -114,6 +116,7 @@ type Task struct {
 	Source        Source     `json:"source"`
 	Files         []TaskFile `json:"files,omitempty"`
 	FileCount     int        `json:"file_count"`
+	CanRefuse     bool       `json:"can_refuse,omitempty"`
 	ArchivedCount int        `json:"archived_count"`
 	CleanedCount  int        `json:"cleaned_count"`
 	Cleaned       bool       `json:"cleaned"`
@@ -333,18 +336,21 @@ func (s *service) Control(ctx context.Context, user int64, id string, action Tas
 	if s.q.DB == nil {
 		return Task{}, fail(CodeInternal, errors.New("task store unavailable"))
 	}
-	if action == ActionArchive && (user == s.Owner || user == 0) {
+	controlUser := user
+	if (action == ActionArchive || action == ActionRefuse) && (user == s.Owner || user == 0) {
 		if j, err := s.q.getOwned(ctx, user, id); err != nil {
 			return Task{}, err
-		} else if j.Error == CodeArchiveHeld {
+		} else if action == ActionArchive && j.Error == CodeArchiveHeld {
 			if err = s.retryArchiveHolds(ctx, "", j.ID); err != nil {
 				return Task{}, err
 			}
 			s.notify(ctx, j)
 			return getTask(ctx, s.q, user, id)
 		}
+		// The bot owner must still own the task, as checked above.
+		controlUser = 0
 	}
-	j, e := s.q.controlTask(ctx, user, id, action)
+	j, e := s.q.controlTask(ctx, controlUser, id, action)
 	if e != nil {
 		return Task{}, e
 	}
@@ -356,6 +362,12 @@ func (s *service) Control(ctx context.Context, user int64, id string, action Tas
 		}
 	}
 	switch action {
+	case ActionRefuse:
+		s.eventsLog.emit("archive_refuse", id)
+		select {
+		case s.storageChanged <- struct{}{}:
+		default:
+		}
 	case ActionPause:
 		s.eventsLog.emit("download_pause", id)
 	case ActionResume, ActionRetry:
@@ -449,6 +461,7 @@ func listTasks(ctx context.Context, q queue, f TaskFilter) ([]Task, error) {
 	out := make([]Task, len(jobs))
 	for i := range jobs {
 		out[i] = taskFrom(jobs[i], nil, counts[i].Files, counts[i].Archived, counts[i].Cleaned)
+		out[i].CanRefuse = counts[i].CanRefuse
 	}
 	return out, nil
 }
@@ -474,7 +487,11 @@ func getTask(ctx context.Context, q queue, user int64, id string) (Task, error) 
 			cleaned++
 		}
 	}
-	return taskFrom(j, files, len(files), archived, cleaned), nil
+	task := taskFrom(j, files, len(files), archived, cleaned)
+	if j.State == StateStaged || j.State == StateWaitingVolume {
+		e = q.QueryRowContext(ctx, `SELECT `+canRefuseArchive+` FROM jobs WHERE id=?`, id).Scan(&task.CanRefuse)
+	}
+	return task, e
 }
 
 func taskFrom(j job, files []TaskFile, fileCount, archived, cleaned int) Task {

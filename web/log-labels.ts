@@ -52,6 +52,7 @@ const translations: Record<string, [string, string]> = {
   archive_cancel: ["已取消归档，保留暂存文件", "已取消歸檔，保留暫存檔案"],
   archive_request: ["已请求归档确认", "已請求歸檔確認"],
   archive_confirm: ["归档请求已批准", "歸檔請求已批准"],
+  archive_refuse: ["已拒绝此任务归档，保留暂存文件", "已拒絕此任務歸檔，保留暫存檔案"],
   archive_decline: ["已暂缓归档", "已暫緩歸檔"],
   archive_retry: ["重新请求归档确认", "重新請求歸檔確認"],
   archive_all: ["已请求全部归档", "已請求全部歸檔"],
