@@ -277,17 +277,15 @@ func TestArchiveCancellationPersistsAndRevokesWorkerGrant(t *testing.T) {
 		t.Fatal("active copy context was not cancelled")
 	}
 
-	held, err := worker.request(target.Name)
-	must(t, err)
-	if held.State != "cancelled" || held.ID == req.ID {
-		t.Fatal(held)
+	if _, err = worker.request(target.Name); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal("cancelled grant still present", err)
 	}
 	if worker.decide(ctx, "storage_confirm", req.ID) == nil || worker.decide(ctx, "storage_cancel", req.ID) == nil {
 		t.Fatal("stale control accepted")
 	}
 	j, err := q.get(second.ID)
 	must(t, err)
-	if j.State != StateWaitingVolume || j.Error != CodeDeclined {
+	if j.State != StateWaitingVolume || j.Error != CodeArchiveHeld {
 		t.Fatal(j)
 	}
 	var receipts int
@@ -298,33 +296,40 @@ func TestArchiveCancellationPersistsAndRevokesWorkerGrant(t *testing.T) {
 	if err = worker.cleanup(); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatal("cancelled batch eligible for staging cleanup", err)
 	}
-	// A newly downloaded job and remount cannot reopen a revoked batch.
-	addArchiveFixtureJob(t, worker, "later", target.Name, "later.mp4")
+	// Reopening the DB and remounting must preserve only the held job.
+	later := addArchiveFixtureJob(t, worker, "later", target.Name, "later.mp4")
 	st.Identity = "new-mount"
-	b, err = worker.pending(target.Name)
-	must(t, err)
-	if !errors.Is(worker.authorize(ctx, target, *st, b), errArchiveDeclined) {
-		t.Fatal("mount change reopened cancelled batch")
-	}
 	restartedQ, err := openStoreDB(db)
 	must(t, err)
 	defer restartedQ.Close()
 	restarted := &service{Config: worker.Config, q: restartedQ, probeTarget: worker.probeTarget}
-	if _, err = restartedQ.claim(true); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatal("cancelled batch was scheduled", err)
+	b, err = restarted.pending(target.Name)
+	must(t, err)
+	if len(b) != 1 || b[0].Task != later.ID {
+		t.Fatal("new downloads should be eligible", b)
+	}
+	if !errors.Is(restarted.authorize(ctx, target, *st, b), errAwaitingConfirmation) {
+		t.Fatal("new download did not ask for approval")
 	}
 	view, err := restarted.storageView()
 	must(t, err)
-	if len(view.Requests) != 1 || view.Requests[0].State != "cancelled" {
-		t.Fatal("hold not visible after remount", view.Requests)
+	if len(view.Requests) != 2 || view.Requests[0].State != "cancelled" || view.Requests[0].Count != 1 ||
+		view.Requests[1].State != "pending" || view.Requests[1].Count != 1 || view.Requests[1].RunID != "" {
+		t.Fatal("cancelled and new requests not isolated", view.Requests)
 	}
+	held := view.Requests[0]
 	must(t, restarted.decide(ctx, "storage_retry", held.ID))
-	if !errors.Is(restarted.authorize(ctx, target, *st, b), errAwaitingConfirmation) {
-		t.Fatal("retry reused revoked approval")
+	if restarted.decide(ctx, "storage_retry", held.ID) == nil {
+		t.Fatal("replayed batch retry")
+	}
+	b, err = restarted.pending(target.Name)
+	must(t, err)
+	if len(b) != 2 || !errors.Is(restarted.authorize(ctx, target, *st, b), errAwaitingConfirmation) {
+		t.Fatal("retry reused revoked approval", b)
 	}
 	fresh, err := restarted.request(target.Name)
 	must(t, err)
-	if fresh.ID == req.ID || fresh.State != "pending" {
+	if fresh.ID == req.ID || fresh.ID == view.Requests[1].ID || fresh.State != "pending" {
 		t.Fatal(fresh)
 	}
 	must(t, restarted.decide(ctx, "storage_confirm", fresh.ID))
@@ -351,15 +356,119 @@ func TestArchiveRunCancelCallbackOnlyCurrentOwnerCard(t *testing.T) {
 		t.Fatal("invalid callback revoked approval")
 	}
 	s.handle(t.Context(), client, archiveCallback(client, c.ID, "storage_cancel", p.msg, s.Owner))
-	held, err := s.request(target.Name)
-	must(t, err)
-	if held.State != "cancelled" {
-		t.Fatal(held)
+	if _, err = s.request(target.Name); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal("grant not revoked", err)
 	}
 	if !strings.Contains(rec.lastEdited(), "归档已取消") || rec.editedMarkup[len(rec.editedMarkup)-1] != `{"inline_keyboard":[]}` {
 		t.Fatal(rec.edited, rec.editedMarkup)
 	}
 	if _, err = s.archiveHandle(archiveRunPrefix + c.ID); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatal("cancelled card remained interactive", err)
+	}
+}
+
+func TestArchiveCancellationOnlyHoldsApprovedJobs(t *testing.T) {
+	ctx := t.Context()
+	s, _, q, _ := newBotService(t)
+	target, st, first := archivePromptFixture(t, s)
+	second := addArchiveFixtureJob(t, s, "second", target.Name, "second.mp4")
+	b, err := s.pending(target.Name)
+	must(t, err)
+	_ = s.authorize(ctx, target, *st, b)
+	req, err := s.request(target.Name)
+	must(t, err)
+	must(t, s.decide(ctx, "storage_confirm", req.ID))
+
+	// A new manifest may already have replaced the grant before cancellation.
+	before := addArchiveFixtureJob(t, s, "before", target.Name, "before.mp4")
+	b, err = s.pending(target.Name)
+	must(t, err)
+	_ = s.authorize(ctx, target, *st, b)
+	next, err := s.request(target.Name)
+	must(t, err)
+	must(t, s.decide(ctx, "storage_cancel", req.ID))
+	if s.decide(ctx, "storage_confirm", next.ID) == nil {
+		t.Fatal("stale mixed manifest was accepted")
+	}
+	after := addArchiveFixtureJob(t, s, "after", target.Name, "after.mp4")
+	for _, want := range []string{before.ID, after.ID} {
+		got, err := q.claim(true)
+		must(t, err)
+		if got.ID != want {
+			t.Fatalf("claimed %s, want %s", got.ID, want)
+		}
+	}
+	if _, err = q.claim(true); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal("claimed cancelled job", err)
+	}
+	if _, err = s.Control(ctx, s.Owner, second.ID, ActionArchive); err != nil {
+		t.Fatal(err)
+	}
+	got, err := q.claim(true)
+	must(t, err)
+	if got.ID != second.ID {
+		t.Fatal("single retry released another task", got)
+	}
+	if _, err = q.claim(true); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal("sibling hold lost", err)
+	}
+	_, err = s.archiveAll(ctx, s.Owner)
+	must(t, err)
+	got, err = q.claim(true)
+	must(t, err)
+	if got.ID != first[0].Task {
+		t.Fatal("bulk retry failed", got)
+	}
+}
+
+func TestArchiveCancellationAfterLastReceipt(t *testing.T) {
+	ctx := t.Context()
+	s, _, q, _ := newBotService(t)
+	target, st, b := archivePromptFixture(t, s)
+	_ = s.authorize(ctx, target, *st, b)
+	req, err := s.request(target.Name)
+	must(t, err)
+	must(t, s.decide(ctx, "storage_confirm", req.ID))
+	j, err := q.claim(true)
+	must(t, err)
+	_, err = q.Exec(`UPDATE files SET receipt='verified'; DELETE FROM archive_requests`)
+	must(t, err)
+	if !errors.Is(s.decide(ctx, "storage_cancel", req.ID), errConflict) {
+		t.Fatal("accepted cancellation after final receipt")
+	}
+	must(t, s.archive(ctx, j))
+	got, err := q.get(j.ID)
+	must(t, err)
+	if got.State != StateCompleted {
+		t.Fatal(got)
+	}
+}
+
+func TestLegacyArchiveHoldMigration(t *testing.T) {
+	ctx := t.Context()
+	s, _, q, _ := newBotService(t)
+	target, st, b := archivePromptFixture(t, s)
+	_ = s.authorize(ctx, target, *st, b)
+	req, err := s.request(target.Name)
+	must(t, err)
+	must(t, s.decide(ctx, "storage_confirm", req.ID))
+	later := addArchiveFixtureJob(t, s, "later", target.Name, "later.mp4")
+	_, err = q.Exec(`UPDATE archive_runs SET finished=3;
+		UPDATE archive_requests SET state='cancelled',id='legacy',manifest='',identity='';
+		UPDATE jobs SET state='WAITING_FOR_VOLUME',error='declined'; DROP TABLE archive_holds`)
+	must(t, err)
+	tx, err := q.Begin()
+	must(t, err)
+	defer tx.Rollback()
+	must(t, initArchive(tx, false))
+	must(t, initArchive(tx, false))
+	must(t, tx.Commit())
+	got, err := q.claim(true)
+	must(t, err)
+	if got.ID != later.ID {
+		t.Fatal("migration held an unrelated job", got)
+	}
+	if _, err = q.claim(true); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal("migration released the original batch", err)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"televault/internal/storage"
 	"time"
 )
@@ -22,7 +23,12 @@ CREATE TABLE IF NOT EXISTS archive_prompt_messages(request TEXT NOT NULL,bot INT
 CREATE TABLE IF NOT EXISTS archive_runs(id TEXT PRIMARY KEY,target TEXT NOT NULL,delivered INTEGER NOT NULL DEFAULT 0,finished INTEGER NOT NULL DEFAULT 0) STRICT;
 CREATE UNIQUE INDEX IF NOT EXISTS archive_active_run ON archive_runs(target) WHERE finished=0;
 CREATE TABLE IF NOT EXISTS archive_run_files(run TEXT NOT NULL REFERENCES archive_runs(id),job TEXT NOT NULL,name TEXT NOT NULL,sha TEXT NOT NULL,size INTEGER NOT NULL,cleanup_due INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(run,job,name,sha,size)) STRICT;
-CREATE INDEX IF NOT EXISTS archive_run_job ON archive_run_files(job);`)
+CREATE INDEX IF NOT EXISTS archive_run_job ON archive_run_files(job);
+CREATE TABLE IF NOT EXISTS archive_holds(job TEXT PRIMARY KEY REFERENCES jobs(id),run TEXT NOT NULL REFERENCES archive_runs(id)) STRICT;
+CREATE INDEX IF NOT EXISTS archive_hold_run ON archive_holds(run);`)
+	if err == nil {
+		err = migrateArchiveHolds(tx)
+	}
 	// Never redirect legacy queued work to a guessed destination.
 	if err == nil && fresh {
 		_, err = tx.Exec(`INSERT INTO meta(key,value) VALUES('archive_targets','[{"Name":"media","Path":"/archive","Strategy":"direct"}]')`)
@@ -87,7 +93,7 @@ func (s *service) saveTargets(ts []storage.Target) error {
 	defer tx.Rollback()
 	for _, t := range old {
 		if !slices.Contains(ts, t) {
-			if _, e = tx.Exec(`DELETE FROM archive_requests WHERE target=? AND state<>'cancelled'`, t.Name); e != nil {
+			if _, e = tx.Exec(`DELETE FROM archive_requests WHERE target=?`, t.Name); e != nil {
 				return e
 			}
 		}
@@ -127,7 +133,8 @@ func (b batch) size() int64 {
 	return n
 }
 func (s *service) pending(name string) (batch, error) {
-	rows, e := s.q.Query(`SELECT job,name,sha,size FROM files JOIN jobs ON job=jobs.id WHERE backend=? AND receipt IS NULL AND state IN ('STAGED','WAITING_FOR_VOLUME','ARCHIVING') ORDER BY job,name`, name)
+	rows, e := s.q.Query(`SELECT job,name,sha,size FROM files JOIN jobs ON job=jobs.id WHERE backend=? AND receipt IS NULL AND state IN ('STAGED','WAITING_FOR_VOLUME','ARCHIVING')
+		AND NOT EXISTS(SELECT 1 FROM archive_holds WHERE job=jobs.id) ORDER BY job,name`, name)
 	if e != nil {
 		return nil, e
 	}
@@ -178,7 +185,7 @@ func (s *service) authorize(ctx context.Context, t storage.Target, st storage.St
 	if e != nil && !errors.Is(e, sql.ErrNoRows) {
 		return e
 	}
-	if c.State == "cancelled" || (c.identity == st.Identity && c.State == "declined") {
+	if c.identity == st.Identity && c.State == "declined" {
 		return errArchiveDeclined
 	}
 	hash := b.hash()
@@ -231,6 +238,9 @@ func (s *service) decideLocked(ctx context.Context, op, id string) error {
 	if op == "storage_cancel" {
 		return s.cancelArchiveRun(ctx, id)
 	}
+	if run, held := strings.CutPrefix(id, holdPrefix); op == "storage_retry" && held {
+		return s.retryArchiveHolds(ctx, run, "")
+	}
 	var name string
 	if s.q.QueryRowContext(ctx, `SELECT target FROM archive_requests WHERE id=?`, id).Scan(&name) != nil {
 		return invalid
@@ -260,7 +270,7 @@ func (s *service) decideLocked(ctx context.Context, op, id string) error {
 		stmt = `UPDATE archive_requests SET state='approved' WHERE id=? AND state='pending'`
 	case "storage_decline":
 	case "storage_retry":
-		stmt = `DELETE FROM archive_requests WHERE id=? AND state IN ('declined','cancelled')`
+		stmt = `DELETE FROM archive_requests WHERE id=? AND state='declined'`
 	default:
 		return invalid
 	}
@@ -300,9 +310,9 @@ func (s *service) commitFile(ctx context.Context, r storage.Request) error {
 	if e != nil {
 		return e
 	}
-	// A cancelled batch remains held even if the volume or target changes.
+	// An already claimed job may have been put on hold by another process.
 	var held bool
-	if e = s.q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM archive_requests WHERE target=? AND state='cancelled')`, t.Name).Scan(&held); e != nil {
+	if e = s.q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM archive_holds WHERE job=?)`, r.Task).Scan(&held); e != nil {
 		return e
 	}
 	if held {
@@ -313,7 +323,7 @@ func (s *service) commitFile(ctx context.Context, r storage.Request) error {
 		// Invalidate on an observed detach even on kernels that recycle mount
 		// IDs. A transient probe failure must not undo an explicit refusal.
 		if t.Strategy == storage.StrategyMountConfirm {
-			if _, e = s.q.Exec(`DELETE FROM archive_requests WHERE target=? AND identity<>? AND state<>'cancelled' AND (state<>'declined' OR ?<>'')`, t.Name, st.Identity, st.Identity); e != nil {
+			if _, e = s.q.Exec(`DELETE FROM archive_requests WHERE target=? AND identity<>? AND (state<>'declined' OR ?<>'')`, t.Name, st.Identity, st.Identity); e != nil {
 				return e
 			}
 		}
@@ -389,43 +399,6 @@ func (s *service) writeFile(ctx context.Context, t storage.Target, identity stri
 		return e
 	}
 	s.eventsLog.emit("archive_receipt", r.Task)
-	return nil
-}
-
-// A cancellation is a durable target hold, not a download cancellation. It
-// invalidates every remaining authorization for this active run and retains
-// its staged files, including files that already have verified receipts.
-func (s *service) cancelArchiveRun(ctx context.Context, run string) error {
-	tx, err := s.q.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var target string
-	// Acquire the SQLite writer lock before inspecting/changing the grant,
-	// so a competing receipt transaction cannot invalidate a read snapshot.
-	if err = tx.QueryRowContext(ctx, `UPDATE archive_runs SET finished=2 WHERE id=? AND finished=0
-		AND EXISTS(SELECT 1 FROM archive_run_files f JOIN jobs j ON j.id=f.job WHERE f.run=archive_runs.id AND j.state<>'COMPLETED')
-		RETURNING target`, run).Scan(&target); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return errConflict
-		}
-		return err
-	}
-	// Fresh ID prevents an old confirmation/retry button from reusing the hold.
-	if _, err = tx.ExecContext(ctx, `INSERT INTO archive_requests(target,id,identity,manifest,state)
-		VALUES(?,?, '', '', 'cancelled') ON CONFLICT(target) DO UPDATE SET
-		id=excluded.id,identity='',manifest='',state='cancelled',notified=0`, target, rand.Text()); err != nil {
-		return err
-	}
-	if _, err = tx.ExecContext(ctx, `UPDATE jobs SET state='WAITING_FOR_VOLUME',error='declined',speed=0,updated=unixepoch()
-		WHERE backend=? AND state IN ('STAGED','WAITING_FOR_VOLUME','ARCHIVING')`, target); err != nil {
-		return err
-	}
-	if err = tx.Commit(); err != nil {
-		return err
-	}
-	s.eventsLog.emit("archive_cancel", "")
 	return nil
 }
 

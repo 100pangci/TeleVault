@@ -250,7 +250,7 @@ func (q queue) claim(archive bool) (job, error) {
 	query := `UPDATE jobs SET state='RESOLVING',error='',speed=0,updated=unixepoch() WHERE id=(SELECT id FROM jobs WHERE state IN ('QUEUED','RETRY_WAIT') AND due<=unixepoch() ORDER BY seq LIMIT 1)`
 	if archive {
 		// Keep the last reason until completion so unchanged retries do not edit the same Bot message.
-		query = `UPDATE jobs SET state='ARCHIVING',speed=0,updated=unixepoch() WHERE id=(SELECT id FROM jobs WHERE state IN ('STAGED','WAITING_FOR_VOLUME') AND due<=unixepoch() AND NOT EXISTS(SELECT 1 FROM archive_requests WHERE target=jobs.backend AND state='cancelled') ORDER BY due,seq LIMIT 1)`
+		query = `UPDATE jobs SET state='ARCHIVING',speed=0,updated=unixepoch() WHERE id=(SELECT id FROM jobs WHERE state IN ('STAGED','WAITING_FOR_VOLUME') AND due<=unixepoch() AND NOT EXISTS(SELECT 1 FROM archive_holds WHERE job=jobs.id) ORDER BY due,seq LIMIT 1)`
 	}
 	return scan(q.QueryRow(query + " RETURNING " + columns))
 }
@@ -278,7 +278,7 @@ func (q queue) controlTask(ctx context.Context, user int64, id string, action Ta
  WHERE id=? AND state IN ('FAILED','CANCELLED') AND cleaned<>2
  AND NOT EXISTS(SELECT 1 FROM jobs AS other WHERE other.key=jobs.key AND other.id<>jobs.id AND other.state NOT IN ('FAILED','CANCELLED'))`, id)
 	case ActionArchive:
-		r, e = q.ExecContext(ctx, `UPDATE jobs SET due=0,updated=unixepoch() WHERE id=? AND state IN ('STAGED','WAITING_FOR_VOLUME')`, id)
+		r, e = q.ExecContext(ctx, `UPDATE jobs SET due=0,updated=unixepoch() WHERE id=? AND state IN ('STAGED','WAITING_FOR_VOLUME') AND NOT EXISTS(SELECT 1 FROM archive_holds WHERE job=jobs.id)`, id)
 	default:
 		return job{}, fail(CodeInvalid, invalid)
 	}

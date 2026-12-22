@@ -197,7 +197,7 @@ func (s *service) refreshArchiveRuns(ctx context.Context) {
 		}
 		terminal := v.done() || run.finished == archiveRunCancelled
 		msg := archiveRunView(lang, run, v)
-		keys := archiveRunKeyboard(lang, run, terminal)
+		keys := archiveRunKeyboard(lang, run, terminal || v.files == v.verified)
 		p, err := s.archiveHandle(archiveRunPrefix + run.id)
 		if err == nil {
 			if time.Now().Before(s.archiveEditNotBefore[p.msg]) {

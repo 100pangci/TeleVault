@@ -66,6 +66,7 @@ var errorKeys = map[ErrorCode]string{
 	CodeStorage:      "err_storage",
 	CodeConfirm:      "err_confirm",
 	CodeDeclined:     "err_declined",
+	CodeArchiveHeld:  "err_held",
 	CodeDownload:     "err_download",
 	CodeRetryLimit:   "err_retry_limit",
 	CodeCleanup:      "err_cleanup",
@@ -140,7 +141,7 @@ func stateLabel(l Lang, s State) string {
 
 // Waiting for an owner decision is not a storage failure.
 func isArchiveWait(code ErrorCode) bool {
-	return code == CodeConfirm || code == CodeDeclined
+	return code == CodeConfirm || code == CodeDeclined || code == CodeArchiveHeld
 }
 
 func taskStateLabel(l Lang, t Task) string {
@@ -148,6 +149,8 @@ func taskStateLabel(l Lang, t Task) string {
 		switch t.Error {
 		case CodeConfirm:
 			return text(l, "wait_confirm")
+		case CodeArchiveHeld:
+			return text(l, "wait_held")
 		case CodeDeclined:
 			return text(l, "wait_declined")
 		}
@@ -180,8 +183,8 @@ Dates may also be YYYY-MM-DD (UTC)
 		"archive_all_empty":     "No staged tasks to archive.",
 		"archive_page_updated":  "Archive list updated.",
 		"archive_run_active":    "Archiving",
-		"archive_run_cancel":    "Cancel archive",
-		"archive_run_cancelled": "Archive cancelled · staging retained; /archive_all to request again",
+		"archive_run_cancel":    "Cancel archive batch",
+		"archive_run_cancelled": "Archive cancelled · staging retained. Retry this batch in Storage or use /archive_all for all batches.",
 		"archive_cancel_notice": "Cancellation requested; remaining files will not be archived.",
 		"archive_run_ready":     "Approved · waiting to write",
 		"archive_run_finishing": "Files verified · finalizing tasks",
@@ -205,6 +208,8 @@ Dates may also be YYYY-MM-DD (UTC)
 		"err_declined":     "Archive declined for this mount; retry from the web UI.",
 		"wait_confirm":     "Awaiting archive confirmation",
 		"wait_declined":    "Archive deferred",
+		"err_held":         "Batch cancelled. Staged files are retained until retry.",
+		"wait_held":        "Batch cancelled",
 		"err_download":     "Download failed; retrying automatically.",
 		"err_retry_limit":  "Too many failed attempts. The task stopped. Retry or clean staging.",
 		"err_cleanup":      "Failed to clean staging files.",
@@ -277,8 +282,8 @@ Dates may also be YYYY-MM-DD (UTC)
 		"archive_all_empty":     "暂无待归档任务。",
 		"archive_page_updated":  "归档清单已更新。",
 		"archive_run_active":    "正在归档",
-		"archive_run_cancel":    "取消归档",
-		"archive_run_cancelled": "归档已取消 · 暂存文件保留；使用 /archive_all 重新申请",
+		"archive_run_cancel":    "取消本次归档",
+		"archive_run_cancelled": "本批次归档已取消 · 暂存文件保留。可在网页重试本批次，或使用 /archive_all 重新申请全部归档。",
 		"archive_cancel_notice": "已请求取消，剩余文件不会继续归档。",
 		"archive_run_ready":     "已确认，等待写入",
 		"archive_run_finishing": "文件已验证，正在完成任务",
@@ -302,6 +307,8 @@ Dates may also be YYYY-MM-DD (UTC)
 		"err_declined":     "本次挂载已暂缓归档，可在网页重试。",
 		"wait_confirm":     "等待确认归档",
 		"wait_declined":    "已暂缓归档",
+		"err_held":         "本批次归档已取消，暂存文件保留，可单独重试。",
+		"wait_held":        "本批次已取消",
 		"err_download":     "下载失败，将自动重试。",
 		"err_retry_limit":  "下载失败次数过多，任务已停止。可重试或清理暂存。",
 		"err_cleanup":      "清理暂存文件时出错。",
@@ -374,8 +381,8 @@ Dates may also be YYYY-MM-DD (UTC)
 		"archive_all_empty":     "暫無待歸檔任務。",
 		"archive_page_updated":  "歸檔清單已更新。",
 		"archive_run_active":    "正在歸檔",
-		"archive_run_cancel":    "取消歸檔",
-		"archive_run_cancelled": "歸檔已取消 · 暫存檔案保留；使用 /archive_all 重新申請",
+		"archive_run_cancel":    "取消本次歸檔",
+		"archive_run_cancelled": "本批次歸檔已取消 · 暫存檔案保留。可在網頁重試本批次，或使用 /archive_all 重新申請全部歸檔。",
 		"archive_cancel_notice": "已請求取消，剩餘檔案不會繼續歸檔。",
 		"archive_run_ready":     "已確認，等待寫入",
 		"archive_run_finishing": "檔案已驗證，正在完成任務",
@@ -399,6 +406,8 @@ Dates may also be YYYY-MM-DD (UTC)
 		"err_declined":     "本次掛載已暫緩歸檔，可在網頁重試。",
 		"wait_confirm":     "等待確認歸檔",
 		"wait_declined":    "已暫緩歸檔",
+		"err_held":         "本批次歸檔已取消，暫存檔案保留，可單獨重試。",
+		"wait_held":        "本批次已取消",
 		"err_download":     "下載失敗，將自動重試。",
 		"err_retry_limit":  "下載失敗次數過多，任務已停止。可重試或清理暫存。",
 		"err_cleanup":      "清理暫存檔案時發生錯誤。",

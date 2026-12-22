@@ -462,11 +462,11 @@ watch(
           </div>
           <div class="row" v-if="request.RunID && request.State !== 'cancelled'">
             <button class="danger" @click="run(() => decide('cancel', request.RunID!), $event)">
-              {{ t("取消归档", "Cancel archive", "取消歸檔") }}
+              {{ t("取消本次归档", "Cancel archive batch", "取消本次歸檔") }}
             </button>
           </div>
           <p v-if="request.State === 'cancelled'">
-            {{ t("剩余归档已停止调度，暂存文件保留；重试需重新确认。", "Remaining archives are held. Staged files are retained; retry requires a new confirmation where configured.", "剩餘歸檔已停止排程，暫存檔案保留；重試需重新確認。") }}
+            {{ t("仅暂停本批次剩余任务，暂存文件保留。新下载不受影响。", "Staged files are retained for this batch only. New downloads are unaffected.", "僅暫停本批次剩餘任務，暫存檔案保留。新下載不受影響。") }}
           </p>
         </article>
       </div>
