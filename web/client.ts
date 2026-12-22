@@ -126,6 +126,7 @@ export interface StorageStatus {
 export interface StorageRequest {
   ID: string;
   RunID?: string;
+  UndoUntilMS?: number;
   Target: string;
   Path: string;
   Count: number;
@@ -142,6 +143,7 @@ export interface StorageFile {
   Updated: number | string;
 }
 export interface StorageView {
+  ServerNowMS?: number;
   Targets: StorageTarget[];
   Status: Record<string, StorageStatus>;
   Requests: StorageRequest[];

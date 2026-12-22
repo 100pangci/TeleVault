@@ -49,6 +49,10 @@ The engine compares `/proc/self/mountinfo`, `statx`, the opened directory's devi
 
 ### Cancelling an approved archive / 取消已批准的归档
 
+Every new `mount_confirm` approval has a five-second undo window. The server stores the deadline with the approval and checks it before starting any file I/O. Telegram and the WebUI show the remaining time and **Undo approval**. Undo holds that batch for explicit retry without writing its remaining files. Restarting the service or refreshing the page keeps the original deadline. Delivery latency can shorten the visible countdown. Direct and automatic targets have no delay.
+
+每次批准 `mount_confirm` 归档后，服务器会保留 5 秒撤销时间。Telegram 和网页显示倒计时，点击「撤销批准」会暂停本批次剩余任务，保留暂存文件，等待手动重试。窗口内不会向目标写入文件。重启服务或刷新页面沿用原截止时间，消息传递延迟可能缩短界面显示的倒计时。直接写入和自动挂载策略不增加等待。
+
 Use **Cancel archive batch** on the Telegram progress card or in WebUI Archive requests. Only unfinished jobs in that approved batch are held across remounts and restarts. Other jobs and new downloads on the same target remain eligible for their own confirmation. An in-flight copy stops cooperatively. A file already at atomic commit may remain at its destination. Verified receipts and staging for unfinished jobs are retained. Once the last receipt is recorded, the batch finishes normally.
 
 Retry one job from Tasks, one cancelled batch from Storage, or all staged jobs with `/archive_all`. These actions restore eligibility. A confirmation-required target still needs a fresh approval. When upgrading from target-wide cancellation, only outstanding members of the last cancelled run for each held target stay on hold.

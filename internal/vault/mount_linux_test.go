@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/go-telegram/bot"
 	"golang.org/x/sys/unix"
@@ -197,7 +198,13 @@ func TestRealMountConfirmation(t *testing.T) {
 	}
 	c, e = s.request(j.Backend)
 	must(t, e)
+	started := time.Now()
 	must(t, s.decide(ctx, "storage_confirm", c.ID))
+	c, e = s.request(j.Backend)
+	must(t, e)
+	if time.UnixMilli(c.UndoUntilMS).Before(started.Add(5 * time.Second)) {
+		t.Fatal("short undo window")
+	}
 	s.refreshArchiveRuns(ctx)
 	s.cleanGroupedArchiveCards(ctx)
 	s.cleanArchivePrompts(ctx, "")
@@ -207,6 +214,15 @@ func TestRealMountConfirmation(t *testing.T) {
 	if deleted.Load() != 2 {
 		t.Fatal("approved prompt not removed")
 	}
+	// The first job was claimed before confirmation. Even tiny files must
+	// not reach the destination until the initial window has elapsed.
+	if !errors.Is(s.archive(ctx, j), errArchiveGrace) {
+		t.Fatal("pre-claimed job bypassed the undo window")
+	}
+	if entries, err := os.ReadDir(target.Path); err != nil || len(entries) != 0 {
+		t.Fatal("wrote during the undo window", entries, err)
+	}
+	wait(ctx, time.Until(time.UnixMilli(c.UndoUntilMS)))
 	must(t, s.archive(ctx, j))
 	s.refreshArchiveRuns(ctx)
 	if complete.Load() != 0 || progressEdited.Load() != 1 {

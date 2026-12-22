@@ -22,6 +22,7 @@ import (
 
 type service struct {
 	eventsLog            *eventStore
+	storageChanged       chan<- struct{}
 	archiveMu            sync.RWMutex      // exclude target edits during decisions and writes
 	promptMu             sync.Mutex        // serialize archive prompt delivery, handoff and cleanup
 	archivePreviewText   map[string]string // guarded by promptMu
@@ -418,7 +419,13 @@ func (s *service) archives(ctx context.Context) {
 		}
 		j, e := s.q.claim(true)
 		if e != nil {
-			wait(ctx, 3*time.Second)
+			// Wake at the next grant deadline without blocking other targets.
+			delay := 3 * time.Second
+			var until int64
+			if errors.Is(e, sql.ErrNoRows) && s.q.QueryRowContext(ctx, `SELECT COALESCE(min(write_after_ms),0) FROM archive_requests WHERE state='approved' AND write_after_ms>?`, time.Now().UnixMilli()).Scan(&until) == nil && until > 0 {
+				delay = min(delay, time.Until(time.UnixMilli(until)))
+			}
+			wait(ctx, delay)
 			continue
 		}
 		s.archiveJob(ctx, j)
@@ -432,6 +439,11 @@ func (s *service) archiveJob(ctx context.Context, j job) {
 		s.eventsLog.limited("archive_start", j.ID)
 	}
 	if e := s.archive(ctx, j); e != nil && ctx.Err() == nil {
+		if errors.Is(e, errArchiveGrace) {
+			// The write gate caught a job already claimed when approval arrived.
+			_, _ = s.q.Exec(`UPDATE jobs SET state='STAGED',due=0,error='',speed=0,updated=unixepoch() WHERE id=? AND state='ARCHIVING'`, j.ID)
+			return
+		}
 		code := ErrorCodeOf(e)
 		if code == CodeInternal || code == CodeInvalid {
 			code = CodeStorage

@@ -344,8 +344,14 @@ func TestArchiveRunCancelCallbackOnlyCurrentOwnerCard(t *testing.T) {
 	s.handle(t.Context(), client, archiveCallback(client, c.ID, "storage_confirm", 11, s.Owner))
 	p, err := s.archiveHandle(archiveRunPrefix + c.ID)
 	must(t, err)
-	if !strings.Contains(rec.lastMarkup(), "storage_cancel "+c.ID) {
-		t.Fatal("approved run has no cancel control")
+	if !strings.Contains(rec.lastMarkup(), "storage_undo "+c.ID) || !strings.Contains(rec.lastSent(), "秒后开始归档") {
+		t.Fatal("approved run has no undo control", rec.lastSent(), rec.lastMarkup())
+	}
+	_, err = s.q.Exec(`UPDATE archive_requests SET write_after_ms=1 WHERE id=?`, c.ID)
+	must(t, err)
+	s.refreshArchiveRuns(t.Context())
+	if !strings.Contains(rec.editedMarkup[len(rec.editedMarkup)-1], "storage_cancel "+c.ID) {
+		t.Fatal("expired undo did not switch to cancellation")
 	}
 	s.Users = append(s.Users, 10)
 	s.handle(t.Context(), client, archiveCallback(client, c.ID, "storage_cancel", p.msg, 10))
@@ -429,6 +435,8 @@ func TestArchiveCancellationAfterLastReceipt(t *testing.T) {
 	req, err := s.request(target.Name)
 	must(t, err)
 	must(t, s.decide(ctx, "storage_confirm", req.ID))
+	_, err = q.Exec(`UPDATE archive_requests SET write_after_ms=1 WHERE id=?`, req.ID)
+	must(t, err)
 	j, err := q.claim(true)
 	must(t, err)
 	_, err = q.Exec(`UPDATE files SET receipt='verified'; DELETE FROM archive_requests`)

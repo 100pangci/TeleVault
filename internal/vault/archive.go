@@ -14,6 +14,10 @@ import (
 	"time"
 )
 
+const archiveUndoWindow = 5 * time.Second
+
+var errArchiveGrace = errors.New("archive approval can still be undone")
+
 func initArchive(tx *sql.Tx, fresh bool) error {
 	_, err := tx.Exec(`CREATE TABLE IF NOT EXISTS archive_requests(target TEXT PRIMARY KEY,id TEXT UNIQUE NOT NULL,identity TEXT NOT NULL,manifest TEXT NOT NULL,state TEXT NOT NULL,notified INTEGER NOT NULL DEFAULT 0) STRICT;
 -- Keep message handles independently of the request so replacement,
@@ -26,9 +30,20 @@ CREATE TABLE IF NOT EXISTS archive_run_files(run TEXT NOT NULL REFERENCES archiv
 CREATE INDEX IF NOT EXISTS archive_run_job ON archive_run_files(job);
 CREATE TABLE IF NOT EXISTS archive_holds(job TEXT PRIMARY KEY REFERENCES jobs(id),run TEXT NOT NULL REFERENCES archive_runs(id)) STRICT;
 CREATE INDEX IF NOT EXISTS archive_hold_run ON archive_holds(run);`)
-	if err == nil {
-		err = migrateArchiveHolds(tx)
+	if err != nil {
+		return err
 	}
+	// An existing approval predates this feature and has no undo deadline.
+	var hasDeadline bool
+	if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('archive_requests') WHERE name='write_after_ms')`).Scan(&hasDeadline); err != nil {
+		return err
+	}
+	if !hasDeadline {
+		if _, err = tx.Exec(`ALTER TABLE archive_requests ADD COLUMN write_after_ms INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return err
+		}
+	}
+	err = migrateArchiveHolds(tx)
 	// Never redirect legacy queued work to a guessed destination.
 	if err == nil && fresh {
 		_, err = tx.Exec(`INSERT INTO meta(key,value) VALUES('archive_targets','[{"Name":"media","Path":"/archive","Strategy":"direct"}]')`)
@@ -156,6 +171,7 @@ func (s *service) pending(name string) (batch, error) {
 type confirmation struct {
 	ID, Target, Path, State string
 	RunID                   string `json:",omitempty"`
+	UndoUntilMS             int64  `json:",omitempty"`
 	Count                   int
 	Bytes, Free             int64
 	identity, manifest      string
@@ -164,7 +180,7 @@ type confirmation struct {
 
 func (s *service) request(name string) (confirmation, error) {
 	c := confirmation{Target: name}
-	err := s.q.QueryRow(`SELECT id,identity,manifest,state,notified FROM archive_requests WHERE target=?`, name).Scan(&c.ID, &c.identity, &c.manifest, &c.State, &c.notified)
+	err := s.q.QueryRow(`SELECT id,identity,manifest,state,notified,write_after_ms FROM archive_requests WHERE target=?`, name).Scan(&c.ID, &c.identity, &c.manifest, &c.State, &c.notified, &c.UndoUntilMS)
 	return c, err
 }
 func enough(t storage.Target, st storage.Status, n int64) bool {
@@ -236,7 +252,14 @@ func (s *service) decide(ctx context.Context, op, id string) error {
 
 func (s *service) decideLocked(ctx context.Context, op, id string) error {
 	if op == "storage_cancel" {
-		return s.cancelArchiveRun(ctx, id)
+		return s.cancelArchiveRun(ctx, id, "")
+	}
+	if op == "storage_undo" {
+		run, err := s.approvedRun(ctx, id)
+		if err != nil {
+			return err
+		}
+		return s.cancelArchiveRun(ctx, run, id)
 	}
 	if run, held := strings.CutPrefix(id, holdPrefix); op == "storage_retry" && held {
 		return s.retryArchiveHolds(ctx, run, "")
@@ -289,6 +312,14 @@ func (s *service) decideLocked(ctx context.Context, op, id string) error {
 	}
 	if _, e = tx.Exec(`UPDATE jobs SET due=0 WHERE backend=? AND state='WAITING_FOR_VOLUME'`, name); e != nil {
 		return e
+	}
+	if len(approved) > 0 {
+		// Start the window after recording all members, just before commit.
+		// Round up so truncating to milliseconds never shortens five seconds.
+		until := time.Now().Add(archiveUndoWindow).UnixMilli() + 1
+		if e = changed(tx.ExecContext(ctx, `UPDATE archive_requests SET write_after_ms=? WHERE id=? AND state='approved'`, until, id)); e != nil {
+			return e
+		}
 	}
 	if e = tx.Commit(); e != nil {
 		return e
@@ -346,11 +377,17 @@ func (s *service) writeFile(ctx context.Context, t storage.Target, identity stri
 	// UI can revoke it using a separate process/SQLite connection.
 	var grant string
 	if t.Strategy == "mount_confirm" {
-		if e := s.q.QueryRowContext(ctx, `SELECT id FROM archive_requests WHERE target=? AND identity=? AND manifest=? AND state='approved'`, t.Name, identity, b.hash()).Scan(&grant); e != nil {
+		var until int64
+		if e := s.q.QueryRowContext(ctx, `SELECT id,write_after_ms FROM archive_requests WHERE target=? AND identity=? AND manifest=? AND state='approved'`, t.Name, identity, b.hash()).Scan(&grant, &until); e != nil {
 			if errors.Is(e, sql.ErrNoRows) {
 				return errArchiveDeclined
 			}
 			return e
+		}
+		// A claim can precede approval. Gate the actual I/O as well as the
+		// scheduler, before even opening a temporary file or replaying a receipt.
+		if time.Now().UnixMilli() < until {
+			return errArchiveGrace
 		}
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithCancel(ctx)

@@ -141,13 +141,23 @@ func (s *service) decideArchiveCallback(ctx context.Context, b *bot.Bot, m *mode
 	defer s.archiveMu.RUnlock()
 	s.promptMu.Lock()
 	defer s.promptMu.Unlock()
-	if op == "storage_cancel" {
+	if op == "storage_cancel" || op == "storage_undo" {
+		run := request
+		grant := ""
+		if op == "storage_undo" {
+			var err error
+			run, err = s.approvedRun(ctx, request)
+			if err != nil {
+				return err
+			}
+			grant = request
+		}
 		// Only the current aggregate progress card may revoke its run.
-		p, err := s.archiveHandle(archiveRunPrefix + request)
+		p, err := s.archiveHandle(archiveRunPrefix + run)
 		if err != nil || m == nil || p.msg != m.ID || p.chat != m.Chat.ID || p.bot != b.ID() {
 			return errConflict
 		}
-		return s.decideLocked(ctx, op, request)
+		return s.cancelArchiveRun(ctx, run, grant)
 	}
 	p, err := s.archiveHandle(request)
 	if err == nil {
@@ -259,13 +269,24 @@ func (s *service) cleanArchivePrompts(ctx context.Context, request string) {
 }
 
 func (s *service) archivePromptLoop(ctx context.Context) {
-	for ctx.Err() == nil {
-		if s.online.Load() {
-			s.refreshArchivePreviews(ctx)
-			s.refreshArchiveRuns(ctx)
-			s.cleanArchivePrompts(ctx, "")
-			s.cleanGroupedArchiveCards(ctx)
+	// Keep ordinary sweeps at three seconds. Only progress cards need
+	// one-second updates during a countdown and the transition at expiry.
+	for tick := 0; ctx.Err() == nil; tick = (tick + 1) % 3 {
+		if s.online.Load() && s.q.DB != nil {
+			if tick == 0 {
+				s.refreshArchivePreviews(ctx)
+				s.refreshArchiveRuns(ctx)
+				s.cleanArchivePrompts(ctx, "")
+				s.cleanGroupedArchiveCards(ctx)
+			} else {
+				var active bool
+				err := s.q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM archive_requests
+					WHERE state='approved' AND write_after_ms>?)`, time.Now().Add(-time.Second).UnixMilli()).Scan(&active)
+				if err == nil && active {
+					s.refreshArchiveRuns(ctx)
+				}
+			}
 		}
-		wait(ctx, 3*time.Second)
+		wait(ctx, time.Second)
 	}
 }
