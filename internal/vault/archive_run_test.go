@@ -131,10 +131,27 @@ func TestArchiveRunDeliveryFailureAndOldTaskCardFallback(t *testing.T) {
 	}
 	// Retry through a new service (persisted approved scope); deleting old
 	// cards may fail at Telegram's age limit but their buttons must disappear.
+	waiting, err := s.request(target.Name)
+	must(t, err)
+	if waiting.State != awaitingTelegram || waiting.UndoUntilMS != 0 {
+		t.Fatal("failed send started undo", waiting)
+	}
+	if _, err = s.startArchiveUndo(t.Context(), c.ID, awaitingWeb); !errors.Is(err, errConflict) {
+		t.Fatal("web acknowledgement released Telegram approval", err)
+	}
+	if _, err = q.claim(true); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal("undelivered approval was scheduled", err)
+	}
 	rec.sendError = ""
 	rec.deleteError = `{"ok":false,"error_code":400,"description":"Bad Request: message can't be deleted for everyone"}`
 	restarted := &service{Config: s.Config, q: q, bot: client, probeTarget: s.probeTarget}
+	retryAt := time.Now()
 	restarted.refreshArchiveRuns(t.Context())
+	delivered, err := restarted.request(target.Name)
+	must(t, err)
+	if delivered.State != "approved" || delivered.UndoUntilMS < retryAt.Add(5*time.Second).UnixMilli() {
+		t.Fatal("successful retry did not start a full window", delivered)
+	}
 	restarted.cleanGroupedArchiveCards(t.Context())
 	j, e = q.get(j.ID)
 	must(t, e)
@@ -188,11 +205,22 @@ func TestArchiveRunRequiresExplicitApprovalForNewFiles(t *testing.T) {
 	if j.Msg != 3 {
 		t.Fatal("newly approved task removed before updated summary", j)
 	}
+	waiting, e := s.request(target.Name)
+	must(t, e)
+	if waiting.State != awaitingTelegram || waiting.UndoUntilMS != 0 {
+		t.Fatal("failed card edit started undo", waiting)
+	}
 	rec.editError = ""
 	active, e := s.archiveHandle(archiveRunPrefix + c.ID)
 	must(t, e)
 	s.archiveEditNotBefore[active.msg] = time.Now().Add(-time.Second)
+	retryAt := time.Now()
 	s.refreshArchiveRuns(t.Context())
+	updated, e := s.request(target.Name)
+	must(t, e)
+	if updated.ID != newReq.ID || updated.UndoUntilMS < retryAt.Add(5*time.Second).UnixMilli() {
+		t.Fatal("successful edit did not arm the new grant", updated)
+	}
 	s.cleanGroupedArchiveCards(t.Context())
 	v, e = s.archiveRunStats(t.Context(), archiveRun{id: c.ID, target: target.Name})
 	must(t, e)
@@ -255,6 +283,8 @@ func TestArchiveCancellationPersistsAndRevokesWorkerGrant(t *testing.T) {
 	req, err := worker.request(target.Name)
 	must(t, err)
 	must(t, worker.decide(ctx, "storage_confirm", req.ID))
+	_, err = worker.startArchiveUndo(ctx, req.ID, awaitingWeb)
+	must(t, err)
 	// A receipted file must never be rolled back or have its source cleaned
 	// as a result of revoking an unfinished batch.
 	_, err = q.Exec(`UPDATE files SET receipt='verified' WHERE job<>?`, second.ID)
@@ -435,6 +465,8 @@ func TestArchiveCancellationAfterLastReceipt(t *testing.T) {
 	req, err := s.request(target.Name)
 	must(t, err)
 	must(t, s.decide(ctx, "storage_confirm", req.ID))
+	_, err = s.startArchiveUndo(ctx, req.ID, awaitingWeb)
+	must(t, err)
 	_, err = q.Exec(`UPDATE archive_requests SET write_after_ms=1 WHERE id=?`, req.ID)
 	must(t, err)
 	j, err := q.claim(true)

@@ -156,6 +156,7 @@ test("requests can be approved, declined and retried", async ({ page }) => {
     .filter({ hasText: "req-pending" });
   await pending.getByRole("button", { name: "Confirm" }).click();
   await expect(pending).toContainText("Approved");
+  await pending.getByRole("button", { name: "Undo approval" }).scrollIntoViewIfNeeded();
   await expect(pending.getByRole("timer")).toHaveText(/Archiving starts in [1-5] s/);
   await expect(pending.getByRole("button", { name: "Cancel archive batch" })).toHaveCount(0);
   await pending.getByRole("button", { name: "Undo approval" }).click();
@@ -175,10 +176,38 @@ test("requests can be approved, declined and retried", async ({ page }) => {
   await expect(declined).toHaveCount(0);
 });
 
+test("a hidden undo button cannot start the window and failed acknowledgements retry", async ({ page }) => {
+  const card = page.getByTestId("request").filter({ hasText: "req-pending" });
+  let attempts = 0;
+  await page.route("**/api/storage_undo_ready", async (route) => {
+    attempts++;
+    expect(route.request().postDataJSON().ID).toBe("req-pending");
+    if (attempts === 1) await route.fulfill({ status: 409, body: "busy" });
+    else await route.continue();
+  });
+  await card.evaluate((el) => {
+    el.addEventListener("click", () => { el.style.display = "none"; }, { once: true });
+  });
+  await card.getByRole("button", { name: "Confirm" }).click();
+  await expect(card).toContainText("Approved");
+  // Longer than the old decision-based deadline.
+  await page.waitForTimeout(5100);
+  expect(attempts).toBe(0);
+  await expect(card.locator('[role="timer"]')).toHaveCount(0);
+  await card.evaluate((el) => { el.style.removeProperty("display"); });
+  const undo = card.getByRole("button", { name: "Undo approval" });
+  await undo.scrollIntoViewIfNeeded();
+  await expect(card.getByRole("timer")).toHaveText(/Archiving starts in [1-5] s/);
+  expect(attempts).toBeGreaterThanOrEqual(2);
+  await undo.click();
+  await expect(page.getByTestId("request").filter({ hasText: "Cancelled" })).toHaveCount(1);
+});
+
 test("approval countdown expires into ordinary batch cancellation", async ({ page }) => {
   const card = page.getByTestId("request").filter({ hasText: "req-pending" });
   await card.getByRole("button", { name: "Confirm" }).click();
   await expect(card.getByRole("button", { name: "Undo approval" })).toBeVisible();
+  await card.getByRole("button", { name: "Undo approval" }).scrollIntoViewIfNeeded();
   const cancel = card.getByRole("button", { name: "Cancel archive batch" });
   await expect(cancel).toBeVisible({ timeout: 9000 });
   await expect(card.getByRole("timer")).toHaveCount(0);

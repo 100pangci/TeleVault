@@ -82,6 +82,7 @@ func TestRealMountConfirmation(t *testing.T) {
 	}
 	target.Device = st.Device
 	var sent, deleted, progressSent, progressEdited, complete, grouped atomic.Int32
+	var deliveredMS atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/sendMessage"):
@@ -97,6 +98,9 @@ func TestRealMountConfirmation(t *testing.T) {
 				if !strings.Contains(body, "0%") || !strings.Contains(body, "0 / 3") {
 					t.Error("missing initial archive progress", body)
 				}
+				// Simulate Telegram taking longer than the entire undo window.
+				time.Sleep(5100 * time.Millisecond)
+				deliveredMS.Store(time.Now().UnixMilli())
 				fmt.Fprint(w, `{"ok":true,"result":{"message_id":19}}`)
 			}
 		case strings.HasSuffix(r.URL.Path, "/editMessageText"):
@@ -198,14 +202,17 @@ func TestRealMountConfirmation(t *testing.T) {
 	}
 	c, e = s.request(j.Backend)
 	must(t, e)
-	started := time.Now()
-	must(t, s.decide(ctx, "storage_confirm", c.ID))
-	c, e = s.request(j.Backend)
-	must(t, e)
-	if time.UnixMilli(c.UndoUntilMS).Before(started.Add(5 * time.Second)) {
-		t.Fatal("short undo window")
+	m := archiveCallback(client, c.ID, "storage_confirm", 18, s.Owner).CallbackQuery.Message.Message
+	must(t, s.decideArchiveCallback(ctx, client, m, "storage_confirm", c.ID))
+	if !errors.Is(s.archive(ctx, j), errArchiveGrace) {
+		t.Fatal("preclaimed job bypassed Telegram delivery")
 	}
 	s.refreshArchiveRuns(ctx)
+	c, e = s.request(j.Backend)
+	must(t, e)
+	if deliveredMS.Load() == 0 || c.UndoUntilMS < deliveredMS.Load()+5000 {
+		t.Fatal("Telegram latency shortened the undo window", c)
+	}
 	s.cleanGroupedArchiveCards(ctx)
 	s.cleanArchivePrompts(ctx, "")
 	if progressSent.Load() != 1 || grouped.Load() != 1 {

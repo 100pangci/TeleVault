@@ -112,6 +112,8 @@ func TestArchiveConfirmationCycle(t *testing.T) {
 	c, e = s.request("media")
 	must(t, e)
 	must(t, s.decide(ctx, "storage_confirm", c.ID))
+	_, e = s.startArchiveUndo(ctx, c.ID, awaitingWeb)
+	must(t, e)
 	b, e = s.pending("media")
 	must(t, e)
 	must(t, s.authorize(ctx, target, st, b))

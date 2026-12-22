@@ -150,6 +150,28 @@ func (m *management) dispatch(ctx context.Context, op string, in input) (any, st
 		v, e = m.telegram(ctx, method, in)
 	case "proxy":
 		v, e = m.proxyAction(ctx, method, in)
+	case "storage_undo_ready":
+		if m.s.q.DB == nil {
+			return nil, "storage"
+		}
+		until, err := m.s.startArchiveUndo(ctx, in.ID, awaitingWeb)
+		if err != nil {
+			return nil, "storage"
+		}
+		// Keep the response independent of mount probes so undo remains
+		// immediately accessible while the five-second window is running.
+		m.storageRevision++
+		now := time.Now().UnixMilli()
+		if report, ok := m.info["Storage"].(storageReport); ok {
+			for i := range report.Requests {
+				if c := &report.Requests[i]; c.ID == in.ID && c.State == "approved" {
+					c.UndoPending, c.UndoUntilMS = "", until
+				}
+			}
+			report.ServerNowMS = now
+			m.info["Storage"] = report
+		}
+		return map[string]int64{"UndoUntilMS": until, "ServerNowMS": now}, ""
 	case "storage", "storage_save", "storage_confirm", "storage_decline", "storage_retry", "storage_cancel", "storage_undo":
 		v, e = m.s.storageAction(ctx, group, in)
 		if e != nil {
