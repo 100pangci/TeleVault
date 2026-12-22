@@ -76,7 +76,8 @@ type archiveRunStats struct {
 	files, verified, tasks, completed int
 	total, verifiedBytes, copied      int64
 	current                           string
-	approved                          bool
+	grant                             string
+	undoSeconds                       int
 }
 
 func (v archiveRunStats) done() bool {
@@ -85,13 +86,18 @@ func (v archiveRunStats) done() bool {
 
 func (s *service) archiveRunStats(ctx context.Context, run archiveRun) (archiveRunStats, error) {
 	var v archiveRunStats
+	var until int64
 	err := s.q.QueryRowContext(ctx, `SELECT count(*),count(f.receipt),count(DISTINCT r.job),count(DISTINCT CASE WHEN j.state='COMPLETED' THEN r.job END),
 		COALESCE(sum(r.size),0),COALESCE(sum(CASE WHEN f.receipt IS NOT NULL THEN r.size ELSE 0 END),0),
-		EXISTS(SELECT 1 FROM archive_requests WHERE target=? AND state='approved')
+		COALESCE(a.id,''),COALESCE(a.write_after_ms,0)
 		FROM archive_run_files r LEFT JOIN files f ON f.job=r.job AND f.name=r.name AND f.sha=r.sha AND f.size=r.size
-		LEFT JOIN jobs j ON j.id=r.job WHERE r.run=?`, run.target, run.id).Scan(&v.files, &v.verified, &v.tasks, &v.completed, &v.total, &v.verifiedBytes, &v.approved)
+		LEFT JOIN jobs j ON j.id=r.job
+		LEFT JOIN archive_requests a ON a.target=? AND a.state='approved' WHERE r.run=?`, run.target, run.id).Scan(&v.files, &v.verified, &v.tasks, &v.completed, &v.total, &v.verifiedBytes, &v.grant, &until)
 	if err != nil {
 		return v, err
+	}
+	if remaining := until - time.Now().UnixMilli(); run.finished == archiveRunActive && remaining > 0 && v.files > v.verified {
+		v.undoSeconds = min(5, int((remaining+999)/1000))
 	}
 	// The worker publishes current copy bytes atomically. Count them only for
 	// a matching, not-yet-receipted file in this run (never a different job).
@@ -126,7 +132,7 @@ func archiveRunView(lang Lang, run archiveRun, v archiveRunStats) string {
 		key = "archive_run_finishing"
 	case v.current != "":
 		key = "archive_run_active"
-	case v.approved:
+	case v.grant != "":
 		key = "archive_run_ready"
 	}
 	if !v.done() || run.finished == archiveRunCancelled {
@@ -134,7 +140,11 @@ func archiveRunView(lang Lang, run archiveRun, v archiveRunStats) string {
 	}
 	percent = max(0, min(100, percent))
 	n := percent / 10
-	msg := fmt.Sprintf("%s · %s\n\n%s%s %d%%\n%s\n%s", text(lang, key), archiveShort(run.target, 64), strings.Repeat("█", n), strings.Repeat("░", 10-n), percent,
+	title := text(lang, key)
+	if v.undoSeconds > 0 && v.current == "" {
+		title = text(lang, "archive_undo_timer", v.undoSeconds)
+	}
+	msg := fmt.Sprintf("%s · %s\n\n%s%s %d%%\n%s\n%s", title, archiveShort(run.target, 64), strings.Repeat("█", n), strings.Repeat("░", 10-n), percent,
 		text(lang, "archive_run_counts", v.verified, v.files, v.completed, v.tasks), text(lang, "archive_run_bytes", formatBytes(bytes), formatBytes(v.total)))
 	if v.current != "" && !v.done() && run.finished != archiveRunCancelled {
 		msg += "\n" + text(lang, "archive_run_current", archiveShort(v.current, 160))
@@ -142,13 +152,15 @@ func archiveRunView(lang Lang, run archiveRun, v archiveRunStats) string {
 	return msg
 }
 
-func archiveRunKeyboard(lang Lang, run archiveRun, terminal bool) *models.InlineKeyboardMarkup {
-	if terminal {
+func archiveRunKeyboard(lang Lang, run archiveRun, v archiveRunStats, terminal bool) *models.InlineKeyboardMarkup {
+	if terminal || v.files == v.verified {
 		return emptyKeyboard()
 	}
-	return &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{
-		{Text: text(lang, "archive_run_cancel"), CallbackData: "storage_cancel " + run.id},
-	}}}
+	button := models.InlineKeyboardButton{Text: text(lang, "archive_run_cancel"), CallbackData: "storage_cancel " + run.id}
+	if v.undoSeconds > 0 && v.current == "" {
+		button = models.InlineKeyboardButton{Text: text(lang, "archive_undo"), CallbackData: "storage_undo " + v.grant}
+	}
+	return &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{button}}}
 }
 
 // Deliver/update one bottom progress card per explicitly approved unfinished
@@ -197,7 +209,8 @@ func (s *service) refreshArchiveRuns(ctx context.Context) {
 		}
 		terminal := v.done() || run.finished == archiveRunCancelled
 		msg := archiveRunView(lang, run, v)
-		keys := archiveRunKeyboard(lang, run, terminal || v.files == v.verified)
+		keys := archiveRunKeyboard(lang, run, v, terminal)
+		cacheKey := msg + "\x00" + v.grant
 		p, err := s.archiveHandle(archiveRunPrefix + run.id)
 		if err == nil {
 			if time.Now().Before(s.archiveEditNotBefore[p.msg]) {
@@ -212,7 +225,7 @@ func (s *service) refreshArchiveRuns(ctx context.Context) {
 				if err != nil {
 					continue
 				}
-			} else if s.archiveRunText[run.id] != msg {
+			} else if s.archiveRunText[run.id] != cacheKey {
 				var edited bool
 				edited, err = s.updateArchiveMessage(ctx, p, msg, keys)
 				if err != nil {
@@ -246,7 +259,7 @@ func (s *service) refreshArchiveRuns(ctx context.Context) {
 		} else if err != nil {
 			continue
 		}
-		s.archiveRunText[run.id] = msg
+		s.archiveRunText[run.id] = cacheKey
 		// Keep the final Telegram message visible as the batch's receipt. Drop
 		// only its live handle, so restarts cannot send another completion.
 		if !run.delivered || terminal {

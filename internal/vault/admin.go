@@ -31,6 +31,7 @@ type management struct {
 	loginFlow       loginController
 	info            map[string]any
 	storageRevision uint64
+	storageChanged  chan struct{}
 	proxyRevision   uint64
 	eventsLog       *eventStore
 	totalsCache     totalsCache
@@ -106,7 +107,10 @@ func (m *management) rebuild() {
 	p := m.state.Current
 	c := m.config(p)
 	key, token := m.secrets(p)
-	s := &service{Config: c, http: c.httpClient(), api: proxy.New(c.WebAPI, key), eventsLog: m.eventsLog}
+	if m.storageChanged == nil {
+		m.storageChanged = make(chan struct{}, 1)
+	}
+	s := &service{Config: c, http: c.httpClient(), api: proxy.New(c.WebAPI, key), eventsLog: m.eventsLog, storageChanged: m.storageChanged}
 	m.totalsCache = totalsCache{}
 	m.loginFlow.eventsLog = m.eventsLog
 	m.s = s
@@ -162,6 +166,11 @@ func (m *management) snapshot() map[string]any {
 	}
 	for k, v := range m.info {
 		data[k] = v
+	}
+	if report, ok := data["Storage"].(storageReport); ok {
+		// Cached snapshots must not restart a browser's undo countdown.
+		report.ServerNowMS = time.Now().UnixMilli()
+		data["Storage"] = report
 	}
 	if m.s.q.DB != nil {
 		data["Tasks"] = m.tasks()

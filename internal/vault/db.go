@@ -248,11 +248,15 @@ func (q queue) getOwned(ctx context.Context, user int64, id string) (job, error)
 
 func (q queue) claim(archive bool) (job, error) {
 	query := `UPDATE jobs SET state='RESOLVING',error='',speed=0,updated=unixepoch() WHERE id=(SELECT id FROM jobs WHERE state IN ('QUEUED','RETRY_WAIT') AND due<=unixepoch() ORDER BY seq LIMIT 1)`
+	var args []any
 	if archive {
 		// Keep the last reason until completion so unchanged retries do not edit the same Bot message.
-		query = `UPDATE jobs SET state='ARCHIVING',speed=0,updated=unixepoch() WHERE id=(SELECT id FROM jobs WHERE state IN ('STAGED','WAITING_FOR_VOLUME') AND due<=unixepoch() AND NOT EXISTS(SELECT 1 FROM archive_holds WHERE job=jobs.id) ORDER BY due,seq LIMIT 1)`
+		query = `UPDATE jobs SET state='ARCHIVING',speed=0,updated=unixepoch() WHERE id=(SELECT id FROM jobs WHERE state IN ('STAGED','WAITING_FOR_VOLUME') AND due<=unixepoch() AND NOT EXISTS(SELECT 1 FROM archive_holds WHERE job=jobs.id)
+			AND NOT EXISTS(SELECT 1 FROM archive_requests WHERE target=jobs.backend AND state='approved' AND write_after_ms>?)
+			ORDER BY due,seq LIMIT 1)`
+		args = []any{time.Now().UnixMilli()}
 	}
-	return scan(q.QueryRow(query + " RETURNING " + columns))
+	return scan(q.QueryRow(query+" RETURNING "+columns, args...))
 }
 
 func (q queue) controlTask(ctx context.Context, user int64, id string, action TaskAction) (job, error) {

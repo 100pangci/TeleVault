@@ -156,8 +156,9 @@ test("requests can be approved, declined and retried", async ({ page }) => {
     .filter({ hasText: "req-pending" });
   await pending.getByRole("button", { name: "Confirm" }).click();
   await expect(pending).toContainText("Approved");
-  await expect(pending.getByRole("button", { name: "Cancel archive batch" })).toBeVisible();
-  await pending.getByRole("button", { name: "Cancel archive batch" }).click();
+  await expect(pending.getByRole("timer")).toHaveText(/Archiving starts in [1-5] s/);
+  await expect(pending.getByRole("button", { name: "Cancel archive batch" })).toHaveCount(0);
+  await pending.getByRole("button", { name: "Undo approval" }).click();
   const cancelled = page.getByTestId("request").filter({ hasText: "Cancelled" });
   await expect(cancelled).toContainText("Staged files are retained");
   await expect(cancelled).toContainText("New downloads are unaffected");
@@ -172,6 +173,17 @@ test("requests can be approved, declined and retried", async ({ page }) => {
   await declined.getByRole("button", { name: "Retry" }).click();
   // Retry clears the refusal. Only the worker can issue a fresh request ID.
   await expect(declined).toHaveCount(0);
+});
+
+test("approval countdown expires into ordinary batch cancellation", async ({ page }) => {
+  const card = page.getByTestId("request").filter({ hasText: "req-pending" });
+  await card.getByRole("button", { name: "Confirm" }).click();
+  await expect(card.getByRole("button", { name: "Undo approval" })).toBeVisible();
+  const cancel = card.getByRole("button", { name: "Cancel archive batch" });
+  await expect(cancel).toBeVisible({ timeout: 9000 });
+  await expect(card.getByRole("timer")).toHaveCount(0);
+  await cancel.click();
+  await expect(page.getByTestId("request").filter({ hasText: "Cancelled" })).toHaveCount(1);
 });
 
 test("archive decisions are localized separately from genuine storage errors", async ({

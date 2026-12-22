@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
 )
 
 // Keep retry IDs distinct from confirmation IDs, even on the first grant
@@ -32,7 +33,19 @@ func migrateArchiveHolds(tx *sql.Tx) error {
 	return err
 }
 
-func (s *service) cancelArchiveRun(ctx context.Context, run string) error {
+// One progress card can span several approvals. An undo button belongs to
+// the exact approval revision, even when the card and run ID are reused.
+func (s *service) approvedRun(ctx context.Context, grant string) (string, error) {
+	var run string
+	err := s.q.QueryRowContext(ctx, `SELECT r.id FROM archive_runs r JOIN archive_requests a ON a.target=r.target
+		WHERE r.finished=0 AND a.id=? AND a.state='approved'`, grant).Scan(&run)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", errConflict
+	}
+	return run, err
+}
+
+func (s *service) cancelArchiveRun(ctx context.Context, run, undoGrant string) error {
 	tx, err := s.q.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -49,6 +62,18 @@ func (s *service) cancelArchiveRun(ctx context.Context, run string) error {
 	}
 	if err != nil {
 		return err
+	}
+	if undoGrant != "" {
+		// Recheck after taking the writer lock. A stale undo must never fall
+		// through to ordinary cancellation or revoke a replacement grant.
+		var until int64
+		err = tx.QueryRowContext(ctx, `SELECT write_after_ms FROM archive_requests WHERE target=? AND id=? AND state='approved'`, target, undoGrant).Scan(&until)
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && time.Now().UnixMilli() >= until) {
+			return errConflict
+		}
+		if err != nil {
+			return err
+		}
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO archive_holds(job,run)
 		SELECT DISTINCT job,run FROM (`+remainingRunFiles+`) WHERE run=?`, run); err != nil {

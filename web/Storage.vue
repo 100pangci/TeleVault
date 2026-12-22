@@ -25,6 +25,7 @@ import {
   strategyLabel,
   requestLabel,
   requestAllArchives,
+  type StorageRequest,
   type StorageStatus,
   type StorageTarget,
   type StorageStrategy,
@@ -58,6 +59,34 @@ watch(
   },
   { immediate: true },
 );
+
+// Keep the countdown on the server clock even if the browser clock is skewed.
+// Stop the timer at expiry and on view replacement or component unmount.
+const serverNow = ref(0);
+watch(
+  view,
+  (report, _, onCleanup) => {
+    if (!report) return;
+    const start = performance.now();
+    const now = report.ServerNowMS ?? Date.now();
+    serverNow.value = now;
+    const last = report.Requests.reduce(
+      (end, r) => Math.max(end, r.UndoUntilMS ?? 0),
+      0,
+    );
+    if (last <= now) return;
+    const timer = window.setInterval(() => {
+      serverNow.value = now + performance.now() - start;
+      if (serverNow.value >= last) window.clearInterval(timer);
+    }, 100);
+    onCleanup(() => window.clearInterval(timer));
+  },
+  { immediate: true },
+);
+function undoSeconds(r: StorageRequest) {
+  if (r.State !== "approved" || !r.UndoUntilMS) return 0;
+  return Math.max(0, Math.min(5, Math.ceil((r.UndoUntilMS - serverNow.value) / 1000)));
+}
 
 const isMount = (strategy: string) => MOUNT.has(strategy as StorageStrategy);
 
@@ -190,10 +219,18 @@ async function save() {
   else adopt(await api<StorageView>("storage"), true);
   message.value = t("存储目标已保存", "Targets saved", "儲存目標已儲存");
 }
-async function decide(op: "confirm" | "decline" | "retry" | "cancel", id: string) {
+async function decide(op: "confirm" | "decline" | "retry" | "cancel" | "undo", id: string) {
   const res = await api<StorageView>("storage_" + op, { ID: id });
   if (result(res)) view.value = res;
   else view.value = await api<StorageView>("storage");
+  if (op === "undo") {
+    message.value = t(
+      "已撤销本次批准，暂存文件已保留",
+      "Approval undone. Staged files retained.",
+      "已撤銷本次批准，暫存檔案已保留",
+    );
+    return;
+  }
   message.value =
     op === "confirm"
       ? t("已批准归档", "Archive approved", "已批准歸檔")
@@ -460,7 +497,19 @@ watch(
               {{ t("重试", "Retry", "重試") }}
             </button>
           </div>
-          <div class="row" v-if="request.RunID && request.State !== 'cancelled'">
+          <div class="row" v-if="undoSeconds(request)">
+            <button @click="run(() => decide('undo', request.ID), $event)">
+              {{ t("撤销批准", "Undo approval", "撤銷批准") }}
+            </button>
+            <span role="timer">
+              {{ t(
+                `将在 ${undoSeconds(request)} 秒后开始归档`,
+                `Archiving starts in ${undoSeconds(request)} s`,
+                `將在 ${undoSeconds(request)} 秒後開始歸檔`,
+              ) }}
+            </span>
+          </div>
+          <div class="row" v-else-if="request.RunID && request.State !== 'cancelled'">
             <button class="danger" @click="run(() => decide('cancel', request.RunID!), $event)">
               {{ t("取消本次归档", "Cancel archive batch", "取消本次歸檔") }}
             </button>

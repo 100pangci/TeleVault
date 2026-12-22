@@ -31,7 +31,13 @@ func (m *management) observeStorage() {
 			m.info["Storage"] = report
 		}
 		m.mu.Unlock()
-		wait(m.ctx, 5*time.Second)
+		// A Telegram approval can start and expire between regular probes.
+		select {
+		case <-m.ctx.Done():
+			return
+		case <-m.storageChanged:
+		case <-time.After(5 * time.Second):
+		}
 	}
 }
 
@@ -60,6 +66,7 @@ type archiveFile struct {
 	Size, Updated       int64
 }
 type storageReport struct {
+	ServerNowMS  int64
 	Targets      []storage.Target
 	Status       map[string]storage.Status
 	Requests     []confirmation
@@ -123,7 +130,11 @@ func (s *service) storageView() (storageReport, error) {
 		}
 		valid := !missing && st.Identity == c.identity && (c.State == "declined" || c.manifest == b.hash())
 		if active.ID != "" {
-			if valid && c.State == "approved" {
+			if !valid && c.State == "approved" && c.UndoUntilMS > time.Now().UnixMilli() {
+				// Show only the approved members if another download just arrived.
+				active.ID, active.RunID, active.State, active.UndoUntilMS = c.ID, active.ID, c.State, c.UndoUntilMS
+				v.Requests = append(v.Requests, active)
+			} else if valid && c.State == "approved" {
 				c.RunID = active.ID
 			} else {
 				// Never attach the old run's cancel button to a newer request.
@@ -148,6 +159,7 @@ func (s *service) storageView() (storageReport, error) {
 		}
 		v.Files = append(v.Files, f)
 	}
+	v.ServerNowMS = time.Now().UnixMilli()
 	return v, rows.Err()
 }
 func (s *service) storageAction(ctx context.Context, op string, in input) (storageReport, error) {
