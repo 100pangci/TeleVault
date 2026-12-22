@@ -11,6 +11,46 @@ import (
 // where the run ID is also the original confirmation ID.
 const holdPrefix = "held:"
 
+// A task refusal persists across mounts and bulk retries. An approved run
+// has its own undo/cancel controls and cannot be edited one member at a time.
+// Use the same predicate for the task list and the conditional write.
+const canRefuseArchive = `jobs.state IN ('STAGED','WAITING_FOR_VOLUME') AND jobs.error<>'archive_refused'
+	AND EXISTS(SELECT 1 FROM files WHERE job=jobs.id AND receipt IS NULL)
+	AND NOT EXISTS(SELECT 1 FROM archive_run_files f JOIN archive_runs r ON r.id=f.run
+		WHERE f.job=jobs.id AND r.finished=0)`
+
+func (q queue) refuseArchive(ctx context.Context, id string) error {
+	tx, err := q.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var target string
+	err = tx.QueryRowContext(ctx, `UPDATE jobs SET state='WAITING_FOR_VOLUME',error='archive_refused',
+		speed=0,updated=unixepoch() WHERE id=? AND `+canRefuseArchive+` RETURNING backend`, id).Scan(&target)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fail(CodeConflict, errConflict)
+	}
+	if err != nil {
+		return err
+	}
+	// Invalidate any pending approval that could still include this task
+	// before releasing the writer lock. A held job was already excluded.
+	// Retire a deferred mount only when its last eligible file is gone.
+	if _, err = tx.ExecContext(ctx, `DELETE FROM archive_requests WHERE target=? AND (
+		(state='pending' AND NOT EXISTS(SELECT 1 FROM archive_holds WHERE job=?)) OR
+		(state='declined' AND NOT EXISTS(SELECT 1 FROM files JOIN jobs ON jobs.id=files.job
+			WHERE jobs.backend=archive_requests.target AND `+pendingArchiveFiles+`)))`, target, id); err != nil {
+		return err
+	}
+	// Converting a cancelled job to an explicit refusal also removes it
+	// from the batch retry list.
+	if _, err = tx.ExecContext(ctx, `DELETE FROM archive_holds WHERE job=?`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // Only exact, unreceipted members of an approved run can be cancelled.
 // Joining on the full identity also excludes a subsequently replaced file.
 const remainingRunFiles = `SELECT rf.run,rf.job,rf.size FROM archive_run_files rf

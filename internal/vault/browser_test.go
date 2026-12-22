@@ -139,13 +139,17 @@ func TestBrowserStorageServer(t *testing.T) {
 		_, e = s.q.Exec(`INSERT INTO files(job,name,sha,size,receipt) VALUES(?,?,?,1048576,NULLIF(?,''))`, j.ID, item.name, strings.Repeat("a", 64), map[string]string{"COMPLETED": "done"}[item.state])
 		must(t, e)
 	}
-	// Additional task cards exercise the legacy state with each reason. No file
-	// rows here, so the existing archive request manifests are unmodified.
+	// Include a real deferred file so task-level refusal exercises the same
+	// manifest and storage paths as a staged download.
 	for _, item := range []struct{ peer, target, reason string }{{"declined-task", "bulk", "declined"}, {"offline-task", "offline", "storage"}} {
 		j, e := s.q.add(9, item.target, Source{Peer: item.peer}, false)
 		must(t, e)
 		_, e = s.q.Exec(`UPDATE jobs SET state='WAITING_FOR_VOLUME',error=? WHERE id=?`, item.reason, j.ID)
 		must(t, e)
+		if item.reason == "declined" {
+			_, e = s.q.Exec(`INSERT INTO files(job,name,sha,size) VALUES(?,?,?,1)`, j.ID, "deferred.mp4", strings.Repeat("b", 64))
+			must(t, e)
+		}
 	}
 
 	for i, id := range []string{"req-pending", "req-decline"} {

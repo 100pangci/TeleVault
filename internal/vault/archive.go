@@ -159,9 +159,12 @@ func (b batch) size() int64 {
 	}
 	return n
 }
+
+const pendingArchiveFiles = `receipt IS NULL AND state IN ('STAGED','WAITING_FOR_VOLUME','ARCHIVING')
+	AND error<>'archive_refused' AND NOT EXISTS(SELECT 1 FROM archive_holds WHERE job=jobs.id)`
+
 func (s *service) pending(name string) (batch, error) {
-	rows, e := s.q.Query(`SELECT job,name,sha,size FROM files JOIN jobs ON job=jobs.id WHERE backend=? AND receipt IS NULL AND state IN ('STAGED','WAITING_FOR_VOLUME','ARCHIVING')
-		AND NOT EXISTS(SELECT 1 FROM archive_holds WHERE job=jobs.id) ORDER BY job,name`, name)
+	rows, e := s.q.Query(`SELECT job,name,sha,size FROM files JOIN jobs ON job=jobs.id WHERE backend=? AND `+pendingArchiveFiles+` ORDER BY job,name`, name)
 	if e != nil {
 		return nil, e
 	}
@@ -406,7 +409,8 @@ func (s *service) commitFile(ctx context.Context, r storage.Request) error {
 	}
 	// An already claimed job may have been put on hold by another process.
 	var held bool
-	if e = s.q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM archive_holds WHERE job=?)`, r.Task).Scan(&held); e != nil {
+	if e = s.q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM archive_holds WHERE job=?)
+		OR EXISTS(SELECT 1 FROM jobs WHERE id=? AND error='archive_refused')`, r.Task, r.Task).Scan(&held); e != nil {
 		return e
 	}
 	if held {

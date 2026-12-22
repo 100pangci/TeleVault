@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-func buttons(j job, lang Lang) *models.InlineKeyboardMarkup {
+func buttons(j job, lang Lang, owner int64) *models.InlineKeyboardMarkup {
 	var keys []models.InlineKeyboardButton
 	add := func(label, action string) {
 		keys = append(keys, models.InlineKeyboardButton{Text: label, CallbackData: action + " " + j.ID})
@@ -36,7 +36,12 @@ func buttons(j job, lang Lang) *models.InlineKeyboardMarkup {
 			add(text(lang, "button_clean"), "clean")
 		}
 	case StateStaged, StateWaitingVolume:
-		add(text(lang, "button_archive"), string(ActionArchive))
+		if j.Error != CodeRefused || j.User == owner {
+			add(text(lang, "button_archive"), string(ActionArchive))
+		}
+		if j.User == owner && owner > 0 && j.Error != CodeRefused {
+			add(text(lang, "button_refuse"), string(ActionRefuse))
+		}
 	}
 	if len(keys) == 0 {
 		return nil
@@ -67,7 +72,7 @@ func (s *service) submit(ctx context.Context, user int64, src Source, confirm bo
 	m, e := s.sendChatMessage(sendCtx, s.bot, user, &bot.SendMessageParams{
 		ChatID:      user,
 		Text:        describe(taskFrom(j, nil, 0, 0, 0), lang, false),
-		ReplyMarkup: buttons(j, lang),
+		ReplyMarkup: buttons(j, lang, s.Owner),
 	})
 	if e != nil {
 		s.eventsLog.limited("notification_error", j.ID)
@@ -98,7 +103,7 @@ func (s *service) notify(ctx context.Context, j job) {
 	lang := s.userLang(ctx, j.User)
 	nctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
-	markup := buttons(j, lang)
+	markup := buttons(j, lang, s.Owner)
 	if markup == nil {
 		markup = emptyKeyboard()
 	}
@@ -184,6 +189,7 @@ func okText(lang Lang, action TaskAction, id string) string {
 		ActionCancel:  "ok_cancel",
 		ActionRetry:   "ok_retry",
 		ActionArchive: "ok_archive",
+		ActionRefuse:  "ok_refuse",
 	}[action]
 	if key == "" {
 		return id
@@ -416,7 +422,7 @@ func (s *service) handle(ctx context.Context, b *bot.Bot, u *models.Update) {
 			}
 			s.online.Store(true)
 			answer(text(lang, "node_verified"))
-		case "/confirm", "/pause", "/resume", "/cancel", "/retry", "/archive":
+		case "/confirm", "/pause", "/resume", "/cancel", "/retry", "/archive", "/refuse":
 			action := map[string]TaskAction{
 				"/confirm": ActionConfirm,
 				"/pause":   ActionPause,
@@ -424,6 +430,7 @@ func (s *service) handle(ctx context.Context, b *bot.Bot, u *models.Update) {
 				"/cancel":  ActionCancel,
 				"/retry":   ActionRetry,
 				"/archive": ActionArchive,
+				"/refuse":  ActionRefuse,
 			}[cmd]
 			if arg == "" {
 				return fail(CodeInvalid, invalid)

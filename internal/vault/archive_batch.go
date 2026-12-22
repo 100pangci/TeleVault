@@ -45,7 +45,7 @@ func (s *service) archiveAll(ctx context.Context, user int64) (archiveAllResult,
 		return out, err
 	}
 	defer tx.Rollback()
-	const eligible = "state IN ('STAGED','WAITING_FOR_VOLUME')"
+	const eligible = "state IN ('STAGED','WAITING_FOR_VOLUME') AND error<>'archive_refused'"
 	if err = tx.QueryRowContext(ctx, `SELECT count(*),count(DISTINCT backend) FROM jobs WHERE `+eligible).Scan(&out.Tasks, &out.Targets); err != nil {
 		return out, err
 	}

@@ -16,6 +16,8 @@ func (m *management) taskAction(ctx context.Context, op string, in input) (any, 
 		return nil, errors.New("database")
 	}
 	switch op {
+	case "refuse":
+		return s.Control(ctx, 0, in.ID, ActionRefuse)
 	case "archive":
 		return s.Control(ctx, 0, in.ID, ActionArchive)
 	case "archive_all":

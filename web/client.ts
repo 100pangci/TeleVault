@@ -104,6 +104,7 @@ export interface Task {
   bytes: number;
   total: number;
   error: string;
+  can_refuse?: boolean;
   files: { name: string; size: number; archived: boolean; cleaned: boolean }[];
 }
 export type StorageStrategy = "direct" | "mount_auto" | "mount_confirm";
@@ -266,6 +267,7 @@ export const labels = () =>
     resume: t("继续", "Resume", "繼續"),
     cancel: t("取消", "Cancel"),
     retry: t("重试", "Retry", "重試"),
+    refuse: t("拒绝归档", "Refuse archive", "拒絕歸檔"),
     archive: t("立即归档", "Archive now", "立即歸檔"),
     clean: t("清理暂存", "Clean staging", "清理暫存"),
     confirm: t("确认", "Confirm", "確認"),
@@ -280,11 +282,13 @@ export const text = (key?: string) => (key ? labels()[key] || key : "");
 
 // Archive decisions are task reasons, not generic action or API error keys.
 export const isArchiveWait = (code?: string) =>
-  code === "confirm" || code === "declined" || code === "archive_held";
+  code === "confirm" || code === "declined" || code === "archive_held" || code === "archive_refused";
 export function taskStateText(state?: string, code?: string) {
   if (state === "WAITING_FOR_VOLUME") {
     if (code === "confirm")
       return t("等待确认归档", "Awaiting archive confirmation", "等待確認歸檔");
+    if (code === "archive_refused")
+      return t("已拒绝归档", "Archive refused", "已拒絕歸檔");
     if (code === "archive_held")
       return t("本批次已取消", "Batch cancelled", "本批次已取消");
     if (code === "declined")
@@ -299,6 +303,12 @@ export function taskErrorText(code?: string) {
         "等待确认归档，文件已暂存。",
         "Waiting for archive confirmation. Files are staged.",
         "等待確認歸檔，檔案已暫存。",
+      );
+    case "archive_refused":
+      return t(
+        "已保留暂存文件。「全部归档」会跳过此任务，点「立即归档」可恢复。",
+        "Staged files retained. Archive all skips this task. Choose Archive now to include it again.",
+        "已保留暫存檔案。「全部歸檔」會跳過此任務，點「立即歸檔」可恢復。",
       );
     case "archive_held":
       return t(
@@ -421,9 +431,9 @@ export async function requestAllArchives() {
     !(await confirmAction(
       title,
       t(
-        "请求所有已暂存任务归档（不限当前筛选和分页）。需要确认的挂载仍需主人批准，可在 Telegram 或存储目标页确认。",
-        "Request archiving for all staged tasks, across all filters and pages. Mounts that require confirmation still need approval in Telegram or Storage targets.",
-        "請求所有已暫存任務歸檔（不限目前篩選和分頁）。需要確認的掛載仍需擁有者批准，可在 Telegram 或儲存目標頁確認。",
+        "请求所有已暂存任务归档（不限当前筛选和分页），跳过单独拒绝的任务。需要确认的挂载仍需主人批准，可在 Telegram 或存储目标页确认。",
+        "Request archiving for all staged tasks, across all filters and pages. Individually refused tasks are skipped. Mounts that require confirmation still need approval in Telegram or Storage targets.",
+        "請求所有已暫存任務歸檔（不限目前篩選和分頁），跳過單獨拒絕的任務。需要確認的掛載仍需擁有者批准，可在 Telegram 或儲存目標頁確認。",
       ),
     ))
   )

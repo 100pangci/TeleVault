@@ -42,10 +42,16 @@ The engine compares `/proc/self/mountinfo`, `statx`, the opened directory's devi
 ## Confirmation and recovery / 确认与恢复
 
 1. A completed download records task ID, filename, length and SHA-256. Only unreceipted files in staged, waiting or archiving jobs enter the ordered per-target manifest. 已下载文件进入按目标排序的清单。
-2. The service checks the entire batch plus the reserve. An opaque, single-use request ID binds a decision to a mount identity and manifest digest. Only the owner in a private Bot chat or an authenticated WebUI administrator can approve. The Bot shows the destination, count, size and free space. 拒绝后本次挂载保持静默，可从网页重试或由所有者再次触发归档；这只会重新询问，不会代替批准。
+2. The service checks the entire batch plus the reserve. An opaque, single-use request ID binds a decision to a mount identity and manifest digest. Only the owner in a private Bot chat or an authenticated WebUI administrator can approve. The Bot shows the destination, count, size and free space. 在存储目标页暂缓整个请求后，本次挂载保持静默，可从网页重试或由所有者再次触发归档；这只会重新询问，不会代替批准。
 3. SQLite records notification state before sending. A crash in that narrow interval can leave a pending request visible only in the WebUI. Remounts or manifest changes invalidate earlier approvals; each successful receipt removes exactly one file from the approved manifest in the same SQL transaction. 重启不重发已记录的提示，挂载变化及清单变化需重新确认。
 4. A directory handle pins the target. The engine copies to a temporary file, verifies SHA-256, synchronizes data, checks mount identity and commits without replacing existing files. New files are placed directly in `<target>/<filename>` without a task-ID subdirectory. Identical existing files can be reused after digest verification; a different regular file with the same name is preserved, and the new file receives a stable task-specific suffix before its extension. Receipts record the actual destination. 文件直接写入目标目录；同名同内容可复用，同名不同内容自动添加任务标识后缀，绝不覆盖。文件和目录同步后才持久化回执。
 5. The worker marks the job complete only when all file receipts have been recorded. Cleanup checks the staged digest again. If storage is unavailable or a write fails, leave staging in place. Disk-full or disconnected network filesystems may block kernel I/O; no application can guarantee a deadline for such calls. 暂存上限与最低剩余空间分别控制下载和归档；网络文件系统必须支持可靠同步和无覆盖原子提交，否则保持等待。
+
+### Refusing a single task / 单独拒绝归档
+
+To exclude a task before approval, expand it on the **Tasks** page and choose **Refuse archive** next to **Archive now**. The task keeps its staged files and stays excluded across restarts, remounts, batch retries and **Archive all**. Select **Archive now** on that task to restore eligibility. The owner can also use `/refuse TASK_ID` and `/archive TASK_ID` on their own Telegram tasks. An already approved batch uses the undo and cancel controls below.
+
+在「下载任务」展开未批准的任务，点击「立即归档」旁边的「拒绝归档」。已暂缓归档的任务也可单独拒绝。暂存文件会保留，重启、重新挂载、批次重试和「全部归档」都会跳过该任务。单独点击「立即归档」即可恢复，仍按原有挂载策略申请批准。Telegram 主人也可在自己的任务卡上操作。已经批准的批次使用下方的撤销或取消功能。
 
 ### Cancelling an approved archive / 取消已批准的归档
 
