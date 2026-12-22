@@ -81,6 +81,10 @@ type archiveRunStats struct {
 	undoSeconds                       int
 }
 
+func (v archiveRunStats) awaitingDelivery() bool {
+	return v.delivery == awaitingWeb || v.delivery == awaitingTelegram
+}
+
 func (v archiveRunStats) done() bool {
 	return v.files > 0 && v.verified == v.files && v.completed == v.tasks
 }
@@ -98,7 +102,7 @@ func (s *service) archiveRunStats(ctx context.Context, run archiveRun) (archiveR
 		return v, err
 	}
 	if run.finished == archiveRunActive && v.files > v.verified {
-		if v.delivery == awaitingTelegram {
+		if v.awaitingDelivery() {
 			// The initial message itself carries the five-second label.
 			v.undoSeconds = int(archiveUndoWindow / time.Second)
 		} else if remaining := until - time.Now().UnixMilli(); remaining > 0 {
@@ -138,8 +142,6 @@ func archiveRunView(lang Lang, run archiveRun, v archiveRunStats) string {
 		key = "archive_run_finishing"
 	case v.current != "":
 		key = "archive_run_active"
-	case v.delivery == awaitingWeb:
-		key = "archive_wait_web"
 	case v.grant != "":
 		key = "archive_run_ready"
 	}
@@ -165,7 +167,7 @@ func archiveRunKeyboard(lang Lang, run archiveRun, v archiveRunStats, terminal b
 		return emptyKeyboard()
 	}
 	button := models.InlineKeyboardButton{Text: text(lang, "archive_run_cancel"), CallbackData: "storage_cancel " + run.id}
-	if (v.undoSeconds > 0 || v.delivery == awaitingWeb) && v.current == "" {
+	if v.undoSeconds > 0 && v.current == "" {
 		button = models.InlineKeyboardButton{Text: text(lang, "archive_undo"), CallbackData: "storage_undo " + v.grant}
 	}
 	return &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{button}}}
@@ -219,7 +221,7 @@ func (s *service) refreshArchiveRuns(ctx context.Context) {
 		msg := archiveRunView(lang, run, v)
 		keys := archiveRunKeyboard(lang, run, v, terminal)
 		cacheKey := msg + "\x00" + v.grant
-		needsAck := v.delivery == awaitingTelegram && v.undoSeconds > 0 && v.current == ""
+		needsAck := v.awaitingDelivery() && v.undoSeconds > 0 && v.current == ""
 		p, err := s.archiveHandle(archiveRunPrefix + run.id)
 		if err == nil {
 			if time.Now().Before(s.archiveEditNotBefore[p.msg]) {
@@ -271,7 +273,7 @@ func (s *service) refreshArchiveRuns(ctx context.Context) {
 		// All paths here with needsAck have sent, moved or edited the
 		// actionable card and persisted its handle. A cache hit cannot arm it.
 		if needsAck {
-			if _, err = s.startArchiveUndo(ctx, v.grant, awaitingTelegram); err != nil {
+			if _, err = s.startArchiveUndo(ctx, v.grant); err != nil {
 				continue
 			}
 			select {

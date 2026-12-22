@@ -46,6 +46,10 @@ func (s *service) approvedRun(ctx context.Context, grant string) (string, error)
 }
 
 func (s *service) cancelArchiveRun(ctx context.Context, run, undoGrant string) error {
+	return s.holdArchiveRun(ctx, run, undoGrant, false)
+}
+
+func (s *service) holdArchiveRun(ctx context.Context, run, undoGrant string, expiredOnly bool) error {
 	tx, err := s.q.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -63,18 +67,26 @@ func (s *service) cancelArchiveRun(ctx context.Context, run, undoGrant string) e
 	if err != nil {
 		return err
 	}
-	if undoGrant != "" {
+	if undoGrant != "" || expiredOnly {
 		// Recheck after taking the writer lock. A stale undo must never fall
 		// through to ordinary cancellation or revoke a replacement grant.
-		var until int64
+		var until, deadline int64
 		var state string
-		err = tx.QueryRowContext(ctx, `SELECT state,write_after_ms FROM archive_requests WHERE target=? AND id=?
-			AND state IN ('approved','awaiting_telegram','awaiting_web')`, target, undoGrant).Scan(&state, &until)
-		if errors.Is(err, sql.ErrNoRows) || (err == nil && state == "approved" && time.Now().UnixMilli() >= until) {
+		err = tx.QueryRowContext(ctx, `SELECT state,write_after_ms,delivery_by_ms FROM archive_requests WHERE target=? AND id=?
+			AND state IN ('approved','awaiting_telegram','awaiting_web')`, target, undoGrant).Scan(&state, &until, &deadline)
+		if errors.Is(err, sql.ErrNoRows) {
 			return errConflict
 		}
 		if err != nil {
 			return err
+		}
+		now := time.Now().UnixMilli()
+		if expiredOnly {
+			if state == "approved" || now < deadline {
+				return errConflict
+			}
+		} else if state == "approved" && now >= until {
+			return errConflict
 		}
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO archive_holds(job,run)
@@ -93,7 +105,15 @@ func (s *service) cancelArchiveRun(ctx context.Context, run, undoGrant string) e
 	if err = tx.Commit(); err != nil {
 		return err
 	}
-	s.eventsLog.emit("archive_cancel", "")
+	if expiredOnly {
+		s.eventsLog.emit("archive_timeout", "")
+		select {
+		case s.storageChanged <- struct{}{}:
+		default:
+		}
+	} else {
+		s.eventsLog.emit("archive_cancel", "")
+	}
 	return nil
 }
 

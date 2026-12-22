@@ -117,6 +117,7 @@ var eventCatalog = map[string]eventSpec{
 	"archive_request":     {"archive", "INFO", "Archive confirmation requested"},
 	"archive_confirm":     {"archive", "INFO", "Archive request approved"},
 	"archive_decline":     {"archive", "INFO", "Archive deferred"},
+	"archive_timeout":     {"archive", "WARN", "Undo button delivery timed out. Approval revoked and staging retained."},
 	"archive_cancel":      {"archive", "INFO", "Archive cancelled; staging retained"},
 	"archive_retry":       {"archive", "INFO", "Archive confirmation reopened"},
 	"archive_all":         {"archive", "INFO", "Bulk archive requested"},

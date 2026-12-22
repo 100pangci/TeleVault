@@ -49,13 +49,13 @@ The engine compares `/proc/self/mountinfo`, `statx`, the opened directory's devi
 
 ### Cancelling an approved archive / 取消已批准的归档
 
-Each `mount_confirm` approval waits for the interface where you approved it. For Telegram, the five seconds start after the Bot API accepts the progress card with **Undo approval** (new message or edit). For the WebUI, the server starts the timer when a visible Storage page reports that the button has rendered in view. If you leave before it renders, return to Storage and bring the button into view. No second confirmation is required.
+Every `mount_confirm` approval offers **Undo approval** in both Telegram and the WebUI. The first successful delivery starts one five-second window. Telegram delivery means the Bot API accepted a new or edited progress card. WebUI delivery means the Storage page reported the rendered button in view in a visible tab. Closing the page leaves Telegram available. Phone notifications can arrive later than Telegram’s acknowledgement.
 
-Delivery failures leave writing blocked and are retried. You can undo while waiting or during the countdown. Restarts preserve both the waiting state and an existing deadline. Another tab, a repeated acknowledgement or a refresh cannot extend the window. Telegram acceptance does not establish when your phone displays the message. Direct and automatic targets have no delay.
+If neither interface is ready within 30 seconds of approval, TeleVault automatically revokes the approval and keeps the unfinished batch staged for retry. New downloads can request approval separately. You can undo during delivery or during the countdown. Neither deadline resets on restart, refresh or duplicate delivery. Upgrading from a version with unbounded waits gives pending deliveries one 30-second period. Direct and automatic targets have no delay.
 
-每次批准 `mount_confirm` 归档后，计时起点取决于批准方式。通过 Telegram 批准时，Bot API 确认带有「撤销批准」按钮的进度卡发送或编辑成功后，才开始计时 5 秒。通过网页批准时，存储页在前台显示并渲染出可见的撤销按钮后，自动通知服务器开始计时。若提前离开页面，回到存储页并滚动到该按钮即可，无需再次确认。
+批准 `mount_confirm` 归档后，Telegram 和 WebUI 都会提供「撤销批准」。Telegram 的 Bot API 确认进度卡发送或编辑成功，或前台网页报告撤销按钮已渲染且可见，哪边先就绪就从那一刻开始计时 5 秒。直接关闭网页后，Telegram 仍可启动计时。手机收到通知可能晚于 Bot API 确认。
 
-送达失败时系统保持等待并重试。等待期间和倒计时内均可撤销。服务重启会保留等待状态或原截止时间，刷新页面或重复通知不会延长倒计时。Telegram 接口确认成功后，手机端仍可能存在同步延迟。直接写入和自动挂载策略不增加等待。
+批准后 30 秒内两端均未就绪，系统会自动撤销批准，保留该批次未完成的暂存文件，之后可以重试。同一目标的新下载仍可单独申请批准。等待送达和倒计时期间均可撤销，无需二次确认。重启、刷新和重复通知不会重置截止时间。升级时，旧版仍在无限等待的批准会获得一次 30 秒的送达期限。直接写入和自动挂载策略不增加等待。
 
 Use **Cancel archive batch** on the Telegram progress card or in WebUI Archive requests. Only unfinished jobs in that approved batch are held across remounts and restarts. Other jobs and new downloads on the same target remain eligible for their own confirmation. An in-flight copy stops cooperatively. A file already at atomic commit may remain at its destination. Verified receipts and staging for unfinished jobs are retained. Once the last receipt is recorded, the batch finishes normally.
 

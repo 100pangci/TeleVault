@@ -92,7 +92,7 @@ func (s *service) replaceArchiveRequest(ctx context.Context, old, next confirmat
 		}
 	}
 	if e = changed(tx.ExecContext(ctx, `INSERT INTO archive_requests(target,id,identity,manifest,state) VALUES(?,?,?,?,'pending')
-		ON CONFLICT(target) DO UPDATE SET id=excluded.id,identity=excluded.identity,manifest=excluded.manifest,state='pending',notified=0,write_after_ms=0
+		ON CONFLICT(target) DO UPDATE SET id=excluded.id,identity=excluded.identity,manifest=excluded.manifest,state='pending',notified=0,write_after_ms=0,delivery_by_ms=0
 		WHERE archive_requests.id=?`, next.Target, next.ID, next.identity, next.manifest, old.ID)); e != nil {
 		return e
 	}
