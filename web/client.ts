@@ -277,11 +277,13 @@ export const text = (key?: string) => (key ? labels()[key] || key : "");
 
 // Archive decisions are task reasons, not generic action or API error keys.
 export const isArchiveWait = (code?: string) =>
-  code === "confirm" || code === "declined";
+  code === "confirm" || code === "declined" || code === "archive_held";
 export function taskStateText(state?: string, code?: string) {
   if (state === "WAITING_FOR_VOLUME") {
     if (code === "confirm")
       return t("等待确认归档", "Awaiting archive confirmation", "等待確認歸檔");
+    if (code === "archive_held")
+      return t("本批次已取消", "Batch cancelled", "本批次已取消");
     if (code === "declined")
       return t("已暂缓归档", "Archive deferred", "已暫緩歸檔");
   }
@@ -294,6 +296,12 @@ export function taskErrorText(code?: string) {
         "等待确认归档，文件已暂存。",
         "Waiting for archive confirmation. Files are staged.",
         "等待確認歸檔，檔案已暫存。",
+      );
+    case "archive_held":
+      return t(
+        "本批次归档已取消，暂存文件保留，可单独重试。",
+        "Batch cancelled. Staged files are retained until retry.",
+        "本批次歸檔已取消，暫存檔案保留，可單獨重試。",
       );
     case "declined":
       return t(

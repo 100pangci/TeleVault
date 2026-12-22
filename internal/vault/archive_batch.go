@@ -52,13 +52,16 @@ func (s *service) archiveAll(ctx context.Context, user int64) (archiveAllResult,
 	if err = tx.QueryRowContext(ctx, `SELECT count(*) FROM files JOIN jobs ON job=jobs.id WHERE receipt IS NULL AND `+eligible).Scan(&out.Files); err != nil {
 		return out, err
 	}
-	if _, err = tx.ExecContext(ctx, `DELETE FROM archive_requests WHERE state IN ('declined','cancelled') AND target IN (SELECT backend FROM jobs WHERE `+eligible+`)`); err != nil {
+	if _, err = tx.ExecContext(ctx, `DELETE FROM archive_holds WHERE job IN (SELECT id FROM jobs WHERE `+eligible+`)`); err != nil {
+		return out, err
+	}
+	if _, err = tx.ExecContext(ctx, `DELETE FROM archive_requests WHERE state='declined' AND target IN (SELECT backend FROM jobs WHERE `+eligible+`)`); err != nil {
 		return out, err
 	}
 	if _, err = tx.ExecContext(ctx, `UPDATE archive_requests SET notified=0 WHERE state='pending' AND target IN (SELECT backend FROM jobs WHERE `+eligible+`)`); err != nil {
 		return out, err
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE jobs SET due=0,updated=unixepoch() WHERE `+eligible); err != nil {
+	if _, err = tx.ExecContext(ctx, `UPDATE jobs SET due=0,error=CASE WHEN error='archive_held' THEN '' ELSE error END,updated=unixepoch() WHERE `+eligible); err != nil {
 		return out, err
 	}
 	if err = tx.Commit(); err != nil {
@@ -90,7 +93,7 @@ func (s *service) replaceArchiveRequest(ctx context.Context, old, next confirmat
 	}
 	if e = changed(tx.ExecContext(ctx, `INSERT INTO archive_requests(target,id,identity,manifest,state) VALUES(?,?,?,?,'pending')
 		ON CONFLICT(target) DO UPDATE SET id=excluded.id,identity=excluded.identity,manifest=excluded.manifest,state='pending',notified=0
-		WHERE archive_requests.state<>'cancelled'`, next.Target, next.ID, next.identity, next.manifest)); e != nil {
+		WHERE archive_requests.id=?`, next.Target, next.ID, next.identity, next.manifest, old.ID)); e != nil {
 		return e
 	}
 	if e = tx.Commit(); e != nil {

@@ -90,6 +90,7 @@ const (
 	CodeStorage      ErrorCode = "storage"
 	CodeConfirm      ErrorCode = "confirm"
 	CodeDeclined     ErrorCode = "declined"
+	CodeArchiveHeld  ErrorCode = "archive_held"
 	CodeDownload     ErrorCode = "download"
 	CodeRetryLimit   ErrorCode = "retry_limit"
 	CodeCleanup      ErrorCode = "cleanup"
@@ -332,12 +333,23 @@ func (s *service) Control(ctx context.Context, user int64, id string, action Tas
 	if s.q.DB == nil {
 		return Task{}, fail(CodeInternal, errors.New("task store unavailable"))
 	}
+	if action == ActionArchive && (user == s.Owner || user == 0) {
+		if j, err := s.q.getOwned(ctx, user, id); err != nil {
+			return Task{}, err
+		} else if j.Error == CodeArchiveHeld {
+			if err = s.retryArchiveHolds(ctx, "", j.ID); err != nil {
+				return Task{}, err
+			}
+			s.notify(ctx, j)
+			return getTask(ctx, s.q, user, id)
+		}
+	}
 	j, e := s.q.controlTask(ctx, user, id, action)
 	if e != nil {
 		return Task{}, e
 	}
 	if action == ActionArchive && (user == s.Owner || user == 0) {
-		if c, err := s.request(j.Backend); err == nil && (c.State == "declined" || c.State == "cancelled") {
+		if c, err := s.request(j.Backend); err == nil && c.State == "declined" {
 			if err = s.decide(ctx, "storage_retry", c.ID); err != nil {
 				return Task{}, err
 			}

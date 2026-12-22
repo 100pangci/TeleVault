@@ -79,38 +79,62 @@ func (s *service) storageView() (storageReport, error) {
 		v.MinFreeExact[t.Name] = strconv.FormatInt(t.MinFree, 10)
 		st := s.probe(t)
 		v.Status[t.Name] = st
+		// A cancelled batch and a newer confirmation can coexist on one target.
+		rows, e := s.q.Query(`SELECT h.run,count(*),sum(f.size) FROM archive_holds h
+			JOIN jobs j ON j.id=h.job JOIN files f ON f.job=h.job
+			WHERE j.backend=? AND f.receipt IS NULL GROUP BY h.run ORDER BY h.run`, t.Name)
+		if e != nil {
+			return v, e
+		}
+		for rows.Next() {
+			c := confirmation{Target: t.Name, Path: t.Path, State: "cancelled", Free: st.Free}
+			if e = rows.Scan(&c.ID, &c.Count, &c.Bytes); e != nil {
+				rows.Close()
+				return v, e
+			}
+			c.ID = holdPrefix + c.ID
+			v.Requests = append(v.Requests, c)
+		}
+		rows.Close()
+		if e = rows.Err(); e != nil {
+			return v, e
+		}
+		if t.Strategy != "mount_confirm" {
+			continue
+		}
 		c, e := s.request(t.Name)
 		missing := errors.Is(e, sql.ErrNoRows)
 		if e != nil && !missing {
 			return v, e
 		}
-		if t.Strategy != "mount_confirm" && c.State != "cancelled" {
-			continue
-		}
-		var run string
-		e = s.q.QueryRow(`SELECT id FROM archive_runs WHERE target=? AND finished=0
-			AND EXISTS(SELECT 1 FROM archive_run_files f JOIN jobs j ON j.id=f.job WHERE f.run=archive_runs.id AND j.state<>'COMPLETED')`, t.Name).Scan(&run)
+		active := confirmation{Target: t.Name, Path: t.Path, State: "waiting", Free: st.Free}
+		e = s.q.QueryRow(`SELECT r.id,count(*),sum(m.size) FROM archive_runs r
+			JOIN (`+remainingRunFiles+`) m ON m.run=r.id WHERE r.target=? AND r.finished=0 GROUP BY r.id`, t.Name).
+			Scan(&active.ID, &active.Count, &active.Bytes)
 		if e != nil && !errors.Is(e, sql.ErrNoRows) {
 			return v, e
 		}
-		if missing && run == "" {
+		if missing && active.ID == "" {
 			continue
 		}
 		b, e := s.pending(t.Name)
 		if e != nil {
 			return v, e
 		}
-		if missing || (c.State != "cancelled" && (st.Identity != c.identity || (c.State != "declined" && c.manifest != b.hash()))) {
-			if run == "" {
-				continue
+		valid := !missing && st.Identity == c.identity && (c.State == "declined" || c.manifest == b.hash())
+		if active.ID != "" {
+			if valid && c.State == "approved" {
+				c.RunID = active.ID
+			} else {
+				// Never attach the old run's cancel button to a newer request.
+				active.RunID = active.ID
+				v.Requests = append(v.Requests, active)
 			}
-			// A mount/manifest change can invalidate the current grant but
-			// must not hide the cancel control for the unfinished run.
-			c = confirmation{ID: run, Target: t.Name, State: "waiting"}
 		}
-		c.RunID = run
-		c.Path, c.Count, c.Bytes, c.Free = t.Path, len(b), b.size(), st.Free
-		v.Requests = append(v.Requests, c)
+		if valid {
+			c.Path, c.Count, c.Bytes, c.Free = t.Path, len(b), b.size(), st.Free
+			v.Requests = append(v.Requests, c)
+		}
 	}
 	rows, e := s.q.Query(`SELECT backend,name,size,CASE WHEN receipt IS NOT NULL THEN 'COMPLETED' ELSE state END,CASE WHEN receipt IS NOT NULL THEN '' ELSE error END,updated FROM files JOIN jobs ON job=jobs.id WHERE state IN ('STAGED','WAITING_FOR_VOLUME','ARCHIVING','COMPLETED') ORDER BY receipt IS NOT NULL,updated DESC,job,name LIMIT 500`)
 	if e != nil {

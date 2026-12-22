@@ -49,9 +49,13 @@ The engine compares `/proc/self/mountinfo`, `statx`, the opened directory's devi
 
 ### Cancelling an approved archive / 取消已批准的归档
 
-Use **Cancel archive** on the Telegram aggregate progress card or in WebUI Archive requests. Remaining writes for that target are held across remounts and restarts until explicitly retried, including newly staged files. The in-flight copy stops cooperatively and its temporary file is cleaned up; a file that already reached atomic commit may remain at its destination. Verified receipts and staging for unfinished jobs are retained. Completed jobs cannot be undone. Retry or `/archive_all` requires a fresh confirmation before further writes to a confirmation-required target. Direct and mount-auto targets do not have an approval card.
+Use **Cancel archive batch** on the Telegram progress card or in WebUI Archive requests. Only unfinished jobs in that approved batch are held across remounts and restarts. Other jobs and new downloads on the same target remain eligible for their own confirmation. An in-flight copy stops cooperatively. A file already at atomic commit may remain at its destination. Verified receipts and staging for unfinished jobs are retained. Once the last receipt is recorded, the batch finishes normally.
 
-在 Telegram 批量进度卡或网页归档请求中点击「取消归档」，撤销该目标剩余归档批准。重启、重新挂载及新增暂存文件均不会自动恢复归档。正在复制的文件将在安全检查点停止并清理临时文件；已经原子提交的文件可能保留在目标目录。未完成任务的暂存文件以及已有回执均保留，已完成的任务无法撤销。手动重试或 `/archive_all` 后，确认挂载目标仍须重新批准。直接写入及自动挂载策略不使用审批卡。
+Retry one job from Tasks, one cancelled batch from Storage, or all staged jobs with `/archive_all`. These actions restore eligibility. A confirmation-required target still needs a fresh approval. When upgrading from target-wide cancellation, only outstanding members of the last cancelled run for each held target stay on hold.
+
+在 Telegram 进度卡或网页归档请求中点击「取消本次归档」，仅暂停该批次仍有未归档文件的任务。重启或重新挂载后仍保留暂停状态。同一目标的其他任务和新下载文件照常申请确认。正在复制的文件将在安全检查点停止，已经原子提交的文件可能保留在目标目录。未完成任务的暂存文件和已有回执均保留。最后一份回执写入后，批次正常完成。
+
+在任务页可单独重试一个任务，在存储页可重试指定批次，`/archive_all` 会重新申请全部待归档任务。需要确认的目标仍须重新批准。升级时，原先暂停整个目标的记录会转换为仅暂停该目标最近一次取消批次中未完成的任务。
 
 ## Upgrade / 升级
 
