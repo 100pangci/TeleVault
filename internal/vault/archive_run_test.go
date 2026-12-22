@@ -136,9 +136,6 @@ func TestArchiveRunDeliveryFailureAndOldTaskCardFallback(t *testing.T) {
 	if waiting.State != awaitingTelegram || waiting.UndoUntilMS != 0 {
 		t.Fatal("failed send started undo", waiting)
 	}
-	if _, err = s.startArchiveUndo(t.Context(), c.ID, awaitingWeb); !errors.Is(err, errConflict) {
-		t.Fatal("web acknowledgement released Telegram approval", err)
-	}
 	if _, err = q.claim(true); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatal("undelivered approval was scheduled", err)
 	}
@@ -283,7 +280,7 @@ func TestArchiveCancellationPersistsAndRevokesWorkerGrant(t *testing.T) {
 	req, err := worker.request(target.Name)
 	must(t, err)
 	must(t, worker.decide(ctx, "storage_confirm", req.ID))
-	_, err = worker.startArchiveUndo(ctx, req.ID, awaitingWeb)
+	_, err = worker.startArchiveUndo(ctx, req.ID)
 	must(t, err)
 	// A receipted file must never be rolled back or have its source cleaned
 	// as a result of revoking an unfinished batch.
@@ -465,7 +462,7 @@ func TestArchiveCancellationAfterLastReceipt(t *testing.T) {
 	req, err := s.request(target.Name)
 	must(t, err)
 	must(t, s.decide(ctx, "storage_confirm", req.ID))
-	_, err = s.startArchiveUndo(ctx, req.ID, awaitingWeb)
+	_, err = s.startArchiveUndo(ctx, req.ID)
 	must(t, err)
 	_, err = q.Exec(`UPDATE archive_requests SET write_after_ms=1 WHERE id=?`, req.ID)
 	must(t, err)

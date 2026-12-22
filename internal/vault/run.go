@@ -114,6 +114,8 @@ func (c Config) Run(ctx context.Context, args []string) error {
 		return e
 	}
 	defer s.q.Close()
+	stopDelivery := s.watchArchiveDeliveries(ctx)
+	defer stopDelivery()
 	if err := s.prepareBot(token); err != nil {
 		return err
 	}

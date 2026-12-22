@@ -203,6 +203,39 @@ test("a hidden undo button cannot start the window and failed acknowledgements r
   await expect(page.getByTestId("request").filter({ hasText: "Cancelled" })).toHaveCount(1);
 });
 
+test("closing before render with no bot revokes only the approved batch", async ({ page, context }) => {
+  test.setTimeout(50000);
+  const card = page.getByTestId("request").filter({ hasText: "req-pending" });
+  let renders = 0;
+  page.on("request", (req) => {
+    if (req.url().endsWith("/api/storage_undo_ready")) renders++;
+  });
+  // Drop the response after the real server commits, before Vue can render.
+  await page.route("**/api/storage_confirm", async (route) => {
+    const response = await route.fetch();
+    expect(response.ok()).toBeTruthy();
+    await route.abort();
+  });
+  const failed = page.waitForEvent("requestfailed", (req) => req.url().endsWith("/api/storage_confirm"));
+  await card.getByRole("button", { name: "Confirm" }).click();
+  const request = await failed;
+  const headers = { "X-CSRF": request.headers()["x-csrf"], "Content-Type": "application/json" };
+  await page.close();
+  expect(renders).toBe(0);
+  async function requests() {
+    const res = await context.request.post(url + "/api/storage", { headers, data: {} });
+    expect(res.ok()).toBeTruthy();
+    return (await res.json()).Requests;
+  }
+  expect(await requests()).toContainEqual(expect.objectContaining({ ID: "req-pending", UndoPending: "web" }));
+  await expect.poll(requests, { timeout: 37000, intervals: [29000, 1000] }).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ ID: "held:req-pending", State: "cancelled", Count: 2 }),
+      expect.objectContaining({ ID: "req-decline", State: "pending" }),
+    ]),
+  );
+});
+
 test("approval countdown expires into ordinary batch cancellation", async ({ page }) => {
   const card = page.getByTestId("request").filter({ hasText: "req-pending" });
   await card.getByRole("button", { name: "Confirm" }).click();

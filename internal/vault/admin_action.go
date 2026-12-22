@@ -154,7 +154,7 @@ func (m *management) dispatch(ctx context.Context, op string, in input) (any, st
 		if m.s.q.DB == nil {
 			return nil, "storage"
 		}
-		until, err := m.s.startArchiveUndo(ctx, in.ID, awaitingWeb)
+		until, err := m.s.startArchiveUndo(ctx, in.ID)
 		if err != nil {
 			return nil, "storage"
 		}

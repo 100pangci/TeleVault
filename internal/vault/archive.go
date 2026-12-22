@@ -16,6 +16,7 @@ import (
 
 const (
 	archiveUndoWindow = 5 * time.Second
+	archiveDelivery   = 30 * time.Second
 	awaitingTelegram  = "awaiting_telegram"
 	awaitingWeb       = "awaiting_web"
 )
@@ -37,15 +38,22 @@ CREATE INDEX IF NOT EXISTS archive_hold_run ON archive_holds(run);`)
 	if err != nil {
 		return err
 	}
-	// An existing approval predates this feature and has no undo deadline.
-	var hasDeadline bool
-	if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('archive_requests') WHERE name='write_after_ms')`).Scan(&hasDeadline); err != nil {
-		return err
-	}
-	if !hasDeadline {
-		if _, err = tx.Exec(`ALTER TABLE archive_requests ADD COLUMN write_after_ms INTEGER NOT NULL DEFAULT 0`); err != nil {
+	// Older approvals retain their write deadline. Give previously unbounded
+	// waits one delivery period on upgrade, never a fresh period on restart.
+	for _, column := range []string{"write_after_ms", "delivery_by_ms"} {
+		var exists bool
+		if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('archive_requests') WHERE name=?)`, column).Scan(&exists); err != nil {
 			return err
 		}
+		if !exists {
+			if _, err = tx.Exec(`ALTER TABLE archive_requests ADD COLUMN ` + column + ` INTEGER NOT NULL DEFAULT 0`); err != nil {
+				return err
+			}
+		}
+	}
+	if _, err = tx.Exec(`UPDATE archive_requests SET delivery_by_ms=?
+		WHERE state IN ('awaiting_web','awaiting_telegram') AND delivery_by_ms=0`, time.Now().Add(archiveDelivery).UnixMilli()); err != nil {
+		return err
 	}
 	err = migrateArchiveHolds(tx)
 	// Never redirect legacy queued work to a guessed destination.
@@ -253,8 +261,12 @@ func (s *service) authorize(ctx context.Context, t storage.Target, st storage.St
 func (s *service) decide(ctx context.Context, op, id string) error {
 	s.archiveMu.RLock()
 	defer s.archiveMu.RUnlock()
-	s.promptMu.Lock()
-	defer s.promptMu.Unlock()
+	// A slow Telegram send must not consume the WebUI undo window. Undo
+	// checks the grant under the SQLite writer lock and touches no prompts.
+	if op != "storage_undo" {
+		s.promptMu.Lock()
+		defer s.promptMu.Unlock()
+	}
 	return s.decideLocked(ctx, op, id, awaitingWeb)
 }
 
@@ -299,8 +311,8 @@ func (s *service) decideLocked(ctx context.Context, op, id, delivery string) err
 			return errStorage
 		}
 		approved = b
-		// The origin is selected by the authenticated handler. A waiting
-		// approval has no write authority, including after process recovery.
+		// Keep the origin for existing clients. Either interface can deliver
+		// the undo button. Waiting never authorizes a write.
 		stmt = `UPDATE archive_requests SET state=?,write_after_ms=0 WHERE id=? AND state='pending'`
 		args = []any{delivery, id}
 	case "storage_decline":
@@ -319,6 +331,9 @@ func (s *service) decideLocked(ctx context.Context, op, id, delivery string) err
 	}
 	if len(approved) > 0 {
 		if e = recordApprovedRun(ctx, tx, c.ID, name, approved); e != nil {
+			return e
+		}
+		if _, e = tx.ExecContext(ctx, `UPDATE archive_requests SET delivery_by_ms=? WHERE id=?`, time.Now().Add(archiveDelivery).UnixMilli(), id); e != nil {
 			return e
 		}
 	}
@@ -342,10 +357,7 @@ func (s *service) decideLocked(ctx context.Context, op, id, delivery string) err
 // startArchiveUndo is called only after delivery of the undo control. Use
 // the grant ID, since a progress card may be reused across approvals. The
 // first matching acknowledgement wins. Retried responses never extend it.
-func (s *service) startArchiveUndo(ctx context.Context, id, delivery string) (int64, error) {
-	if delivery != awaitingWeb && delivery != awaitingTelegram {
-		return 0, invalid
-	}
+func (s *service) startArchiveUndo(ctx context.Context, id string) (int64, error) {
 	tx, err := s.q.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
@@ -353,17 +365,12 @@ func (s *service) startArchiveUndo(ctx context.Context, id, delivery string) (in
 	defer tx.Rollback()
 	// Acquire the SQLite writer lock before sampling time. Both updates
 	// commit together, so no reader sees an approval with a zero deadline.
-	res, err := tx.ExecContext(ctx, `UPDATE archive_requests SET state='approved'
-		WHERE id=? AND state=? AND write_after_ms=0
-		AND EXISTS(SELECT 1 FROM archive_runs WHERE target=archive_requests.target AND finished=0)`, id, delivery)
-	if err != nil {
-		return 0, err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return 0, err
-	}
-	if n == 0 {
+	var deadline int64
+	err = tx.QueryRowContext(ctx, `UPDATE archive_requests SET state='approved'
+		WHERE id=? AND state IN ('awaiting_web','awaiting_telegram') AND write_after_ms=0
+		AND EXISTS(SELECT 1 FROM archive_runs WHERE target=archive_requests.target AND finished=0)
+		RETURNING delivery_by_ms`, id).Scan(&deadline)
+	if errors.Is(err, sql.ErrNoRows) {
 		var original int64
 		err = tx.QueryRowContext(ctx, `SELECT write_after_ms FROM archive_requests
 			WHERE id=? AND state='approved' AND write_after_ms>0`, id).Scan(&original)
@@ -372,8 +379,16 @@ func (s *service) startArchiveUndo(ctx context.Context, id, delivery string) (in
 		}
 		return original, err
 	}
-	until := time.Now().Add(archiveUndoWindow).UnixMilli() + 1
-	if err = changed(tx.ExecContext(ctx, `UPDATE archive_requests SET write_after_ms=? WHERE id=?`, until, id)); err != nil {
+	if err != nil {
+		return 0, err
+	}
+	now := time.Now()
+	if now.UnixMilli() >= deadline {
+		// Roll back even when the timeout worker has not run yet.
+		return 0, errConflict
+	}
+	until := now.Add(archiveUndoWindow).UnixMilli() + 1
+	if err = changed(tx.ExecContext(ctx, `UPDATE archive_requests SET write_after_ms=?,delivery_by_ms=0 WHERE id=?`, until, id)); err != nil {
 		return 0, err
 	}
 	if err = tx.Commit(); err != nil {

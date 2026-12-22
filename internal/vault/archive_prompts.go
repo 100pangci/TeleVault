@@ -270,7 +270,7 @@ func (s *service) cleanArchivePrompts(ctx context.Context, request string) {
 
 func (s *service) archivePromptLoop(ctx context.Context) {
 	// Keep ordinary sweeps at three seconds. Only progress cards need
-	// one-second updates during a countdown and the transition at expiry.
+	// one-second updates during delivery, countdown and expiry.
 	for tick := 0; ctx.Err() == nil; tick = (tick + 1) % 3 {
 		if s.online.Load() && s.q.DB != nil {
 			if tick == 0 {
@@ -281,7 +281,7 @@ func (s *service) archivePromptLoop(ctx context.Context) {
 			} else {
 				var active bool
 				err := s.q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM archive_requests
-					WHERE state='approved' AND write_after_ms>?)`, time.Now().Add(-time.Second).UnixMilli()).Scan(&active)
+					WHERE state IN ('awaiting_web','awaiting_telegram') OR (state='approved' AND write_after_ms>?))`, time.Now().Add(-time.Second).UnixMilli()).Scan(&active)
 				if err == nil && active {
 					s.refreshArchiveRuns(ctx)
 				}

@@ -32,6 +32,7 @@ type management struct {
 	info            map[string]any
 	storageRevision uint64
 	storageChanged  chan struct{}
+	stopDelivery    func()
 	proxyRevision   uint64
 	eventsLog       *eventStore
 	totalsCache     totalsCache
@@ -95,6 +96,10 @@ func (m *management) stop() {
 func (m *management) shutdown() {
 	m.stop()
 	m.loginFlow.close()
+	if m.stopDelivery != nil {
+		m.stopDelivery()
+		m.stopDelivery = nil
+	}
 	if m.s != nil {
 		m.s.http.CloseIdleConnections()
 		if m.s.q.DB != nil {
@@ -123,6 +128,7 @@ func (m *management) rebuild() {
 		return
 	}
 	s.q = q
+	m.stopDelivery = s.watchArchiveDeliveries(m.ctx)
 	if !m.state.Enabled {
 		return
 	}

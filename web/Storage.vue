@@ -87,7 +87,7 @@ watch(
 function undoReady(id: string, until: number, now: number) {
   const report = view.value;
   if (!report) return;
-  const request = report.Requests.find((r) => r.ID === id && r.UndoPending === "web");
+  const request = report.Requests.find((r) => r.ID === id && r.UndoPending);
   if (!request) return;
   view.value = {
     ...report,
@@ -514,15 +514,16 @@ watch(
           <div class="row" v-if="request.UndoPending || undoSeconds(request)">
             <ArchiveUndoButton
               :grant="request.ID"
-              :awaiting-render="request.UndoPending === 'web'"
+              :awaiting-render="!!request.UndoPending"
               @ready="undoReady"
               @click="run(() => decide('undo', request.ID), $event)"
             />
-            <span v-if="request.UndoPending === 'telegram'">
-              {{ t("等待 Telegram 送达撤销按钮", "Waiting for Telegram delivery", "等待 Telegram 送達撤銷按鈕") }}
-            </span>
-            <span v-else-if="request.UndoPending">
-              {{ t("等待计时开始，文件尚未写入", "Waiting to start the timer. No files written.", "等待計時開始，檔案尚未寫入") }}
+            <span v-if="request.UndoPending">
+              {{ t(
+                "网页或 Telegram 显示撤销按钮后开始计时。30 秒内两端都未就绪将自动撤销批准。",
+                "The timer starts when the WebUI or Telegram is ready. If neither is ready within 30 seconds, approval is revoked.",
+                "網頁或 Telegram 顯示撤銷按鈕後開始計時。30 秒內兩端都未就緒將自動撤銷批准。",
+              ) }}
             </span>
             <span v-else role="timer">
               {{ t(
