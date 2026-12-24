@@ -539,7 +539,7 @@ watch(
             </button>
           </div>
           <p v-if="request.State === 'cancelled'">
-            {{ t("仅暂停本批次剩余任务，暂存文件保留。新下载不受影响。", "Staged files are retained for this batch only. New downloads are unaffected.", "僅暫停本批次剩餘任務，暫存檔案保留。新下載不受影響。") }}
+            {{ t("剩余任务已取消，暂存文件保留。「全部归档」会跳过它们。新下载不受影响。", "Staged files are retained. Archive all skips this cancelled batch. New downloads are unaffected.", "剩餘任務已取消，暫存檔案保留。「全部歸檔」會跳過它們。新下載不受影響。") }}
           </p>
         </article>
       </div>

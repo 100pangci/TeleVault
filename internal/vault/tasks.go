@@ -137,10 +137,11 @@ type TaskFile struct {
 // TaskFilter selects tasks. User 0 is the operator view (all users); the bot
 // always passes the real user ID.
 type TaskFilter struct {
-	User   int64
-	States []State
-	Limit  int
-	Offset int
+	User     int64
+	States   []State
+	Limit    int
+	Offset   int
+	HideHeld bool
 }
 
 // CleanResult reports staging files removed for explicitly selected tasks.

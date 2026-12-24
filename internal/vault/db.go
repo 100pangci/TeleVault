@@ -284,6 +284,7 @@ func (q queue) controlTask(ctx context.Context, user int64, id string, action Ta
 	case ActionRetry:
 		r, e = q.ExecContext(ctx, `UPDATE jobs SET state='QUEUED',attempts=0,due=0,error='',cleaned=0,speed=0,cancelled_at=0,updated=unixepoch()
  WHERE id=? AND state IN ('FAILED','CANCELLED') AND cleaned<>2
+ AND NOT EXISTS(SELECT 1 FROM files WHERE job=jobs.id)
  AND NOT EXISTS(SELECT 1 FROM jobs AS other WHERE other.key=jobs.key AND other.id<>jobs.id AND other.state NOT IN ('FAILED','CANCELLED'))`, id)
 	case ActionRefuse:
 		if user != 0 {
@@ -357,6 +358,9 @@ func (q queue) list(ctx context.Context, f TaskFilter) ([]job, []taskCounts, err
 	if f.User > 0 {
 		where = append(where, "user=?")
 		args = append(args, f.User)
+	}
+	if f.HideHeld {
+		where = append(where, "NOT EXISTS(SELECT 1 FROM archive_holds WHERE job=jobs.id)")
 	}
 	if len(f.States) > 0 {
 		ph := make([]string, len(f.States))

@@ -56,6 +56,11 @@ func recordApprovedRun(ctx context.Context, tx *sql.Tx, id, target string, b bat
 	return err
 }
 
+// A cancelled run still owns its completed and held cards. Matching the
+// exact hold lets a later, explicitly restored task receive updates again.
+const groupedArchiveMember = `(r.finished IN (0,1) OR (r.finished IN (2,3) AND
+	(j.state IN ('COMPLETED','CANCELLED') OR EXISTS(SELECT 1 FROM archive_holds h WHERE h.job=j.id AND h.run=r.id))))`
+
 // Only the owner's task cards are consolidated; another allowed user's own
 // chat is not altered by the owner's batch approval.
 func (s *service) groupedArchiveTask(j job) bool {
@@ -63,7 +68,7 @@ func (s *service) groupedArchiveTask(j job) bool {
 		return false
 	}
 	var grouped int
-	return s.q.QueryRow(`SELECT EXISTS(SELECT 1 FROM archive_run_files f JOIN archive_runs r ON r.id=f.run WHERE f.job=? AND r.finished IN (0,1))`, j.ID).Scan(&grouped) == nil && grouped != 0
+	return s.q.QueryRow(`SELECT EXISTS(SELECT 1 FROM archive_run_files f JOIN archive_runs r ON r.id=f.run JOIN jobs j ON j.id=f.job WHERE f.job=? AND `+groupedArchiveMember+`)`, j.ID).Scan(&grouped) == nil && grouped != 0
 }
 
 type archiveRun struct {
@@ -125,6 +130,10 @@ func (s *service) archiveRunStats(ctx context.Context, run archiveRun) (archiveR
 }
 
 func archiveRunView(lang Lang, run archiveRun, v archiveRunStats) string {
+	if run.finished == archiveRunCancelled {
+		return fmt.Sprintf("%s · %s\n%s", text(lang, "archive_run_cancelled", v.verified, v.files-v.verified), archiveShort(run.target, 64),
+			text(lang, "archive_run_counts", v.verified, v.files, v.completed, v.tasks))
+	}
 	bytes := v.verifiedBytes + v.copied
 	percent := 0
 	if v.total > 0 {
@@ -134,8 +143,6 @@ func archiveRunView(lang Lang, run archiveRun, v archiveRunStats) string {
 	}
 	key := "archive_run_wait"
 	switch {
-	case run.finished == archiveRunCancelled:
-		key = "archive_run_cancelled"
 	case v.done():
 		key, percent = "archive_run_complete", 100
 	case v.files > 0 && v.verified == v.files:
@@ -145,7 +152,7 @@ func archiveRunView(lang Lang, run archiveRun, v archiveRunStats) string {
 	case v.grant != "":
 		key = "archive_run_ready"
 	}
-	if !v.done() || run.finished == archiveRunCancelled {
+	if !v.done() {
 		percent = min(percent, 99)
 	}
 	percent = max(0, min(100, percent))
@@ -156,7 +163,7 @@ func archiveRunView(lang Lang, run archiveRun, v archiveRunStats) string {
 	}
 	msg := fmt.Sprintf("%s · %s\n\n%s%s %d%%\n%s\n%s", title, archiveShort(run.target, 64), strings.Repeat("█", n), strings.Repeat("░", 10-n), percent,
 		text(lang, "archive_run_counts", v.verified, v.files, v.completed, v.tasks), text(lang, "archive_run_bytes", formatBytes(bytes), formatBytes(v.total)))
-	if v.current != "" && !v.done() && run.finished != archiveRunCancelled {
+	if v.current != "" && !v.done() {
 		msg += "\n" + text(lang, "archive_run_current", archiveShort(v.current, 160))
 	}
 	return msg
@@ -330,7 +337,10 @@ func (s *service) cleanGroupedArchiveCards(ctx context.Context) {
 		return
 	}
 	defer s.messageMu.Unlock()
-	rows, err := s.q.QueryContext(ctx, `SELECT DISTINCT j.id,j.msg FROM jobs j JOIN archive_run_files f ON j.id=f.job JOIN archive_runs r ON r.id=f.run WHERE j.user=? AND j.msg>0 AND r.delivered=1 AND r.finished IN (0,1) AND f.cleanup_due<=unixepoch() ORDER BY j.msg LIMIT 100`, s.Owner)
+	rows, err := s.q.QueryContext(ctx, `SELECT DISTINCT j.id,j.msg FROM jobs j JOIN archive_run_files f ON j.id=f.job JOIN archive_runs r ON r.id=f.run WHERE j.user=? AND j.msg>0 AND r.delivered=1 AND `+groupedArchiveMember+` AND f.cleanup_due<=unixepoch()
+		UNION SELECT id,msg FROM jobs WHERE user=? AND msg>0 AND state='CANCELLED' AND cleaned=1 AND due<=unixepoch()
+			AND EXISTS(SELECT 1 FROM files WHERE job=jobs.id)
+		ORDER BY 2 LIMIT 100`, s.Owner, s.Owner)
 	if err != nil {
 		return
 	}
@@ -379,7 +389,11 @@ func (s *service) cleanGroupedArchiveCards(ctx context.Context) {
 	lang := s.userLang(ctx, s.Owner)
 	for i, j := range cards[:min(8, len(cards))] {
 		p := archivePrompt{bot: s.bot.ID(), chat: s.Owner, msg: j.Msg}
-		if err = s.retireTelegramMessage(ctx, p, text(lang, "archive_run_grouped")); err == nil {
+		notice := text(lang, "archive_run_grouped")
+		if current, e := s.q.get(j.ID); e == nil && current.State == StateCancelled && current.Cleaned {
+			notice = text(lang, "staging_cleaned")
+		}
+		if err = s.retireTelegramMessage(ctx, p, notice); err == nil {
 			s.clearGroupedArchiveCard(ctx, j)
 		} else {
 			if errors.As(err, &limited) {
@@ -398,5 +412,6 @@ func (s *service) clearGroupedArchiveCard(ctx context.Context, j job) {
 }
 
 func (s *service) deferGroupedArchiveCard(ctx context.Context, j job, delay int) {
+	_, _ = s.q.ExecContext(ctx, `UPDATE jobs SET due=unixepoch()+? WHERE id=? AND state='CANCELLED' AND cleaned=1`, delay, j.ID)
 	_, _ = s.q.ExecContext(ctx, `UPDATE archive_run_files SET cleanup_due=unixepoch()+? WHERE job=?`, delay, j.ID)
 }

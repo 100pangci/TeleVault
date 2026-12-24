@@ -105,6 +105,9 @@ export interface Task {
   total: number;
   error: string;
   can_refuse?: boolean;
+  file_count?: number;
+  cleaned?: boolean;
+  cleaning?: boolean;
   files: { name: string; size: number; archived: boolean; cleaned: boolean }[];
 }
 export type StorageStrategy = "direct" | "mount_auto" | "mount_confirm";
@@ -431,9 +434,9 @@ export async function requestAllArchives() {
     !(await confirmAction(
       title,
       t(
-        "请求所有已暂存任务归档（不限当前筛选和分页），跳过单独拒绝的任务。需要确认的挂载仍需主人批准，可在 Telegram 或存储目标页确认。",
-        "Request archiving for all staged tasks, across all filters and pages. Individually refused tasks are skipped. Mounts that require confirmation still need approval in Telegram or Storage targets.",
-        "請求所有已暫存任務歸檔（不限目前篩選和分頁），跳過單獨拒絕的任務。需要確認的掛載仍需擁有者批准，可在 Telegram 或儲存目標頁確認。",
+        "请求所有已暂存任务归档（不限当前筛选和分页），跳过已取消或拒绝的任务。需要确认的挂载仍需主人批准，可在 Telegram 或存储目标页确认。",
+        "Request archiving for all staged tasks, across all filters and pages. Cancelled and refused tasks are skipped. Mounts that require confirmation still need approval in Telegram or Storage targets.",
+        "請求所有已暫存任務歸檔（不限目前篩選和分頁），跳過已取消或拒絕的任務。需要確認的掛載仍需擁有者批准，可在 Telegram 或儲存目標頁確認。",
       ),
     ))
   )

@@ -21,6 +21,7 @@ import (
 )
 
 type service struct {
+	plans                stagePlans
 	eventsLog            *eventStore
 	storageChanged       chan<- struct{}
 	archiveMu            sync.RWMutex      // exclude target edits during decisions and writes

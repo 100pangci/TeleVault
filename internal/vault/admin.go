@@ -181,7 +181,7 @@ func (m *management) snapshot() map[string]any {
 	if m.s.q.DB != nil {
 		data["Tasks"] = m.tasks()
 		var running, waiting, speed int64
-		if m.s.q.QueryRow(`SELECT COUNT(*) FILTER(WHERE state IN ('RESOLVING','DOWNLOADING')),COUNT(*) FILTER(WHERE state IN ('STAGED','WAITING_FOR_VOLUME')),COALESCE(SUM(speed) FILTER(WHERE state='DOWNLOADING'),0) FROM jobs`).Scan(&running, &waiting, &speed) == nil {
+		if m.s.q.QueryRow(`SELECT COUNT(*) FILTER(WHERE state IN ('RESOLVING','DOWNLOADING')),COUNT(*) FILTER(WHERE state IN ('STAGED','WAITING_FOR_VOLUME') AND error NOT IN ('archive_held','archive_refused')),COALESCE(SUM(speed) FILTER(WHERE state='DOWNLOADING'),0) FROM jobs`).Scan(&running, &waiting, &speed) == nil {
 			data["Running"] = running
 			data["Waiting"] = waiting
 			data["Speed"] = speed

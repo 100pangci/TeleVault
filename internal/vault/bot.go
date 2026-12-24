@@ -36,6 +36,9 @@ func buttons(j job, lang Lang, owner int64) *models.InlineKeyboardMarkup {
 			add(text(lang, "button_clean"), "clean")
 		}
 	case StateStaged, StateWaitingVolume:
+		if j.Error == CodeArchiveHeld {
+			return nil
+		}
 		if j.Error != CodeRefused || j.User == owner {
 			add(text(lang, "button_archive"), string(ActionArchive))
 		}
@@ -246,7 +249,7 @@ func (s *service) handle(ctx context.Context, b *bot.Bot, u *models.Update) {
 			return err
 		}
 		taskCard = j.ID
-		if j.Msg <= 0 || m.ID != j.Msg || s.groupedArchiveTask(j) {
+		if j.Msg <= 0 || m.ID != j.Msg || j.Error == CodeArchiveHeld || s.groupedArchiveTask(j) {
 			staleTaskCard = true
 			return fail(CodeConflict, errConflict)
 		}
@@ -290,7 +293,7 @@ func (s *service) handle(ctx context.Context, b *bot.Bot, u *models.Update) {
 					return e
 				}
 			}
-			tasks, e := s.List(ctx, TaskFilter{User: user, States: states, Limit: 20})
+			tasks, e := s.List(ctx, TaskFilter{User: user, States: states, Limit: 20, HideHeld: len(states) == 0})
 			if e != nil {
 				return e
 			}
@@ -335,7 +338,55 @@ func (s *service) handle(ctx context.Context, b *bot.Bot, u *models.Update) {
 				st := v.Status[t.Name]
 				fmt.Fprintf(&summary, "%s %s · %s · ready=%t · %s / %s\n", t.Name, t.Path, t.Strategy, st.Ready, formatBytes(st.Free), formatBytes(st.Total))
 			}
-			answer(text(lang, "storage_report", summary.String()))
+			report := text(lang, "storage_report", summary.String())
+			if user == s.Owner {
+				_, e = s.sendChatMessage(ctx, b, user, &bot.SendMessageParams{
+					ChatID: user, Text: report,
+					ReplyMarkup: &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{
+						{Text: text(lang, "clear_all"), CallbackData: "clean_all"},
+					}}},
+				})
+				return e
+			}
+			answer(report)
+		case "/clean_all":
+			if user != s.Owner || arg != "" || (callback && !hasCallback(m, "clean_all")) {
+				return errUnauthorized
+			}
+			plan, e := s.previewStageClear(ctx, user)
+			if e != nil {
+				return e
+			}
+			if plan.Tasks == 0 {
+				answer(text(lang, "clear_empty", plan.Skipped))
+				return nil
+			}
+			_, e = s.sendChatMessage(ctx, b, user, &bot.SendMessageParams{
+				ChatID: user, Text: text(lang, "clear_preview", plan.Tasks, plan.Files, formatBytes(plan.Bytes), plan.Skipped),
+				ReplyMarkup: &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{
+					{Text: text(lang, "clear_yes"), CallbackData: "clear_yes " + plan.Token},
+					{Text: text(lang, "button_cancel"), CallbackData: "clear_no " + plan.Token},
+				}}},
+			})
+			return e
+		case "/clear_yes", "/clear_no":
+			if !callback || user != s.Owner || !hasCallback(m, u.CallbackQuery.Data) {
+				return errUnauthorized
+			}
+			ok := cmd == "/clear_yes"
+			result, e := s.finishStageClear(ctx, user, arg, ok)
+			if e != nil && !errors.Is(e, errConflict) {
+				return e
+			}
+			notice = text(lang, "clear_abort")
+			if e != nil {
+				notice = text(lang, "clear_expired")
+			} else if ok {
+				notice = text(lang, "ok_clean", result.Tasks, result.Files, formatBytes(result.Bytes)) + text(lang, "clear_skip", result.Skipped)
+			}
+			if e = s.editArchiveMessage(ctx, archivePrompt{chat: user, msg: m.ID}, notice, emptyKeyboard()); e != nil {
+				answer(notice)
+			}
 		case "/archive_all":
 			if callback || arg != "" {
 				return fail(CodeInvalid, invalid)
@@ -508,14 +559,15 @@ func (s *service) handle(ctx context.Context, b *bot.Bot, u *models.Update) {
 		// not turn a committed decision into a failed operation.
 		if archiveRequest != "" {
 			confirmed := err == nil && strings.HasPrefix(textInput, "/storage_confirm ")
-			if confirmed || (err == nil && strings.HasPrefix(textInput, "/storage_cancel ")) || strings.HasPrefix(textInput, "/storage_undo ") {
+			ended := err == nil && (strings.HasPrefix(textInput, "/storage_cancel ") || strings.HasPrefix(textInput, "/storage_undo "))
+			if confirmed || ended || strings.HasPrefix(textInput, "/storage_undo ") {
 				// The callback is already acknowledged; show the replacement
 				// progress before removing individual cards. The prompt loop
 				// retries any failed delivery/cleanup independently.
 				s.refreshArchiveRuns(ctx)
 			}
 			s.cleanArchivePrompts(ctx, archiveRequest)
-			if confirmed {
+			if confirmed || ended {
 				s.cleanGroupedArchiveCards(ctx)
 			}
 		}

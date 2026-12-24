@@ -445,12 +445,22 @@ func TestArchiveCancellationOnlyHoldsApprovedJobs(t *testing.T) {
 	if _, err = q.claim(true); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatal("sibling hold lost", err)
 	}
-	_, err = s.archiveAll(ctx, s.Owner)
+	fresh := addArchiveFixtureJob(t, s, "fresh", target.Name, "fresh.mp4")
+	result, err := s.archiveAll(ctx, s.Owner)
 	must(t, err)
 	got, err = q.claim(true)
 	must(t, err)
+	if got.ID != fresh.ID || result.Tasks != 1 || result.Files != 1 {
+		t.Fatal("bulk request must only include eligible jobs", got, result)
+	}
+	if _, err = q.claim(true); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal("bulk request revived a cancelled job", err)
+	}
+	must(t, s.decide(ctx, "storage_retry", holdPrefix+req.ID))
+	got, err = q.claim(true)
+	must(t, err)
 	if got.ID != first[0].Task {
-		t.Fatal("bulk retry failed", got)
+		t.Fatal("explicit batch retry failed", got)
 	}
 }
 

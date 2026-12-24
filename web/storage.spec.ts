@@ -323,6 +323,27 @@ test("refuse one deferred task in Tasks and restore only by explicit retry", asy
   await expect(entry).toContainText("deferred.mp4");
 });
 
+test("clear staging previews all pages and requires confirmation", async ({ page }) => {
+  await nav(page, "Tasks");
+  await chooseSelect(page, page.getByLabel("Filter"), "COMPLETED");
+  const clear = page.getByRole("button", { name: "Clear all staging" });
+  const dialog = page.getByRole("dialog");
+  await clear.click();
+  await expect(dialog).toContainText("1 tasks, 1 files");
+  const cancelled = page.waitForResponse(r => r.url().endsWith("/api/tasks/clear_cancel"));
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  expect((await cancelled).ok()).toBeTruthy();
+  await clear.click();
+  await expect(dialog).toContainText("1 tasks, 1 files");
+  const done = page.waitForResponse(r => r.url().endsWith("/api/tasks/clear_confirm"));
+  await dialog.getByRole("button", { name: "Confirm action" }).click();
+  expect(await (await done).json()).toMatchObject({ tasks: 1, files: 1, bytes: 1048576 });
+  await expect(page.getByRole("status")).toContainText("Cleared 1 files");
+  await expect(page.locator(".task-entry")).toHaveCount(2);
+  await clear.click();
+  await expect(page.getByRole("status")).toContainText("Nothing to clear");
+});
+
 test("archive all operates across task filters without approving mounts", async ({
   page,
 }) => {

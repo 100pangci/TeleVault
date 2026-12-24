@@ -65,14 +65,20 @@ If neither interface is ready within 30 seconds of approval, TeleVault automatic
 
 Use **Cancel archive batch** on the Telegram progress card or in WebUI Archive requests. Only unfinished jobs in that approved batch are held across remounts and restarts. Other jobs and new downloads on the same target remain eligible for their own confirmation. An in-flight copy stops cooperatively. A file already at atomic commit may remain at its destination. Verified receipts and staging for unfinished jobs are retained. Once the last receipt is recorded, the batch finishes normally.
 
-Retry one job from Tasks, one cancelled batch from Storage, or all staged jobs with `/archive_all`. These actions restore eligibility. A confirmation-required target still needs a fresh approval. When upgrading from target-wide cancellation, only outstanding members of the last cancelled run for each held target stay on hold.
+To restore a cancelled job, use the waiting filter in Tasks or retry a specific batch in Storage. `/archive_all` skips cancelled and refused jobs. A confirmation-required target still needs a fresh approval. When upgrading from target-wide cancellation, only outstanding members of the last cancelled run for each held target stay on hold.
 
 在 Telegram 进度卡或网页归档请求中点击「取消本次归档」，仅暂停该批次仍有未归档文件的任务。重启或重新挂载后仍保留暂停状态。同一目标的其他任务和新下载文件照常申请确认。正在复制的文件将在安全检查点停止，已经原子提交的文件可能保留在目标目录。未完成任务的暂存文件和已有回执均保留。最后一份回执写入后，批次正常完成。
 
-在任务页可单独重试一个任务，在存储页可重试指定批次，`/archive_all` 会重新申请全部待归档任务。需要确认的目标仍须重新批准。升级时，原先暂停整个目标的记录会转换为仅暂停该目标最近一次取消批次中未完成的任务。
+取消后，剩余任务退出默认列表。可在任务页筛选等待存储的任务并单独恢复，或在存储页重试指定批次。`/archive_all` 会跳过已取消和已拒绝的任务。需要确认的目标仍须重新批准。升级时，原先暂停整个目标的记录会转换为仅暂停该目标最近一次取消批次中未完成的任务。
 
 ## Upgrade / 升级
 
 Stop writers, back up the entire data and staging trees, existing archive, receipts and proxy volume. Reuse `/data` and `/staging` without changing the namespace, paths or ownership. Existing `admin.json`, `management.json`, Telegram sessions and task rows stay in place. The database gains an auxiliary confirmation table and a target list. **Only new databases** start with `media → direct /archive`. For an old queue, map each former target name explicitly in the WebUI before writes resume. Existing SQLite and on-disk receipts for the previous task-ID layout remain valid; existing archives are not moved automatically. Reconcile files committed externally but not reflected in SQLite before resuming; no external configuration or receipt directory is silently imported.
 
 升级前停止写入并完整备份数据、暂存、历史归档、回执和代理卷。保留会话命名空间、目录映射和属主。旧数据库不猜测目标位置，须在网页重新绑定原目标名；历史 SQLite 及磁盘回执保留；已经归档的任务目录不会自动移动。对旧系统已写盘但还没登记到数据库的文件，请先人工核对。不要同时运行新旧写入进程。
+
+## Clear staging / 清空暂存
+
+Use **Clear all staging** in WebUI Tasks or the owner's Telegram `/storage` menu (shortcut `/clean_all`). The preview covers all users and pages. Confirm within two minutes to permanently remove the listed idle staging files, including held, refused and pending downloads. Active transfers and approved batches are skipped. Completed archives retain their receipts and use the existing verified staging cleanup. Changed files, links and untracked directories are excluded. Submit the source again to download a discarded file.
+
+在网页「下载任务」或 Telegram 主账号的 `/storage` 中点「清空全部暂存」，也可发 `/clean_all`。预览覆盖所有用户和分页。两分钟内确认后永久删除预览中的空闲暂存文件，包括已取消、已拒绝和等待确认的任务。跳过正在传输、已批准、预览后发生变化的任务，以及符号链接和未知目录。已归档文件及回执保留，已完成任务的暂存仍由原有校验流程清理。清空后如需重新下载，请重新提交链接。

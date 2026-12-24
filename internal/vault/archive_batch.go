@@ -45,14 +45,12 @@ func (s *service) archiveAll(ctx context.Context, user int64) (archiveAllResult,
 		return out, err
 	}
 	defer tx.Rollback()
-	const eligible = "state IN ('STAGED','WAITING_FOR_VOLUME') AND error<>'archive_refused'"
+	const eligible = `state IN ('STAGED','WAITING_FOR_VOLUME') AND error NOT IN ('archive_refused','archive_held')
+		AND NOT EXISTS(SELECT 1 FROM archive_holds h WHERE h.job=jobs.id)`
 	if err = tx.QueryRowContext(ctx, `SELECT count(*),count(DISTINCT backend) FROM jobs WHERE `+eligible).Scan(&out.Tasks, &out.Targets); err != nil {
 		return out, err
 	}
 	if err = tx.QueryRowContext(ctx, `SELECT count(*) FROM files JOIN jobs ON job=jobs.id WHERE receipt IS NULL AND `+eligible).Scan(&out.Files); err != nil {
-		return out, err
-	}
-	if _, err = tx.ExecContext(ctx, `DELETE FROM archive_holds WHERE job IN (SELECT id FROM jobs WHERE `+eligible+`)`); err != nil {
 		return out, err
 	}
 	if _, err = tx.ExecContext(ctx, `DELETE FROM archive_requests WHERE state='declined' AND target IN (SELECT backend FROM jobs WHERE `+eligible+`)`); err != nil {
@@ -61,7 +59,7 @@ func (s *service) archiveAll(ctx context.Context, user int64) (archiveAllResult,
 	if _, err = tx.ExecContext(ctx, `UPDATE archive_requests SET notified=0 WHERE state='pending' AND target IN (SELECT backend FROM jobs WHERE `+eligible+`)`); err != nil {
 		return out, err
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE jobs SET due=0,error=CASE WHEN error='archive_held' THEN '' ELSE error END,updated=unixepoch() WHERE `+eligible); err != nil {
+	if _, err = tx.ExecContext(ctx, `UPDATE jobs SET due=0,updated=unixepoch() WHERE `+eligible); err != nil {
 		return out, err
 	}
 	if err = tx.Commit(); err != nil {

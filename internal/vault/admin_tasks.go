@@ -7,7 +7,7 @@ import (
 )
 
 func (m *management) tasks() []Task {
-	tasks, _ := m.s.List(m.ctx, TaskFilter{Limit: 100})
+	tasks, _ := m.s.List(m.ctx, TaskFilter{Limit: 100, HideHeld: true})
 	return tasks
 }
 func (m *management) taskAction(ctx context.Context, op string, in input) (any, error) {
@@ -20,12 +20,16 @@ func (m *management) taskAction(ctx context.Context, op string, in input) (any, 
 		return s.Control(ctx, 0, in.ID, ActionRefuse)
 	case "archive":
 		return s.Control(ctx, 0, in.ID, ActionArchive)
+	case "clear_preview":
+		return s.previewStageClear(ctx, 0)
+	case "clear_confirm", "clear_cancel":
+		return s.finishStageClear(ctx, 0, in.ID, op == "clear_confirm")
 	case "archive_all":
 		return s.archiveAll(ctx, 0)
 	case "detail":
 		return s.Get(ctx, 0, in.ID)
 	case "list":
-		f := TaskFilter{Limit: 100, Offset: in.Offset}
+		f := TaskFilter{Limit: 100, Offset: in.Offset, HideHeld: in.State == ""}
 		if in.State != "" {
 			f.States = []State{State(in.State)}
 		}

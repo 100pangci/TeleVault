@@ -22,6 +22,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Archive,
+  Trash2,
 } from "lucide-vue-next";
 import StatusBadge from "./StatusBadge.vue";
 import ProgressBar from "./ProgressBar.vue";
@@ -57,7 +58,11 @@ const actions: Record<string, string[]> = {
   STAGED: ["archive"],
   WAITING_FOR_VOLUME: ["archive"],
 };
-function options({ state, can_refuse }: Task) {
+function options({ state, can_refuse, file_count, cleaned, cleaning, error }: Task) {
+  if (cleaning) return [];
+  if (state === "CANCELLED" && file_count) return [];
+  if (cleaned && ["CANCELLED", "FAILED"].includes(state)) return ["retry"];
+  if (error === "archive_held") return ["archive"];
   if (can_refuse) return ["archive", "refuse"];
   return (
     actions[state] ||
@@ -95,6 +100,36 @@ onUnmounted(() => {
   requestID++;
   clearInterval(refreshTimer);
 });
+interface StagePlan {
+  Token: string;
+  tasks: number;
+  files: number;
+  bytes: number;
+  Skipped: number;
+}
+async function clearStage() {
+  const p = await api<StagePlan>("tasks/clear_preview");
+  const title = t("清空全部暂存", "Clear all staging", "清空全部暫存");
+  const skipped = (n: number) => t(`跳过或失败 ${n} 个任务`, `Skipped or failed: ${n}`, `跳過或失敗 ${n} 個任務`);
+  if (!p.tasks) {
+    message.value = t("没有可清理的文件", "Nothing to clear", "沒有可清理的檔案") + " · " + skipped(p.Skipped);
+    return;
+  }
+  const ok = await confirmAction(title, t(
+    `永久删除所有用户的暂存文件？共 ${p.tasks} 个任务、${p.files} 个文件，合计 ${bytes(p.bytes)}。包括待确认、已拒绝和已取消的任务，跨越所有分页和筛选。正在传输、已批准的批次和归档目标不受影响。跳过 ${p.Skipped} 个任务。两分钟内有效。`,
+    `Permanently delete staged files for all users? ${p.tasks} tasks, ${p.files} files, ${bytes(p.bytes)}. Includes waiting, refused and cancelled tasks across all filters and pages. Active transfers, approved batches and archive destinations are protected. Skipped: ${p.Skipped}. Expires in 2 minutes.`,
+    `永久刪除所有使用者的暫存檔案？共 ${p.tasks} 個任務、${p.files} 個檔案，合計 ${bytes(p.bytes)}。包括待確認、已拒絕和已取消的任務，跨越所有分頁和篩選。正在傳輸、已批准的批次和歸檔目標不受影響。跳過 ${p.Skipped} 個任務。兩分鐘內有效。`,
+  ));
+  const result = await api<StagePlan>(ok ? "tasks/clear_confirm" : "tasks/clear_cancel", { ID: p.Token });
+  if (!ok) return;
+  message.value = t(
+    `已清理 ${result.files} 个文件，释放 ${bytes(result.bytes)}`,
+    `Cleared ${result.files} files, freed ${bytes(result.bytes)}`,
+    `已清理 ${result.files} 個檔案，釋放 ${bytes(result.bytes)}`,
+  ) + " · " + skipped(result.Skipped);
+  details.value = {};
+  await load(0);
+}
 async function archiveAll() {
   if (await requestAllArchives()) await load(page.value);
 }
@@ -157,6 +192,9 @@ async function act(op: string, id = "") {
         <Archive aria-hidden="true" />{{
           t("全部归档", "Archive all", "全部歸檔")
         }}
+      </button>
+      <button class="danger" type="button" @click="run(clearStage, $event)">
+        <Trash2 aria-hidden="true" />{{ t("清空全部暂存", "Clear all staging", "清空全部暫存") }}
       </button>
     </div>
     <small

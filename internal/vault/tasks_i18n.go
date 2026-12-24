@@ -170,6 +170,7 @@ Dates may also be YYYY-MM-DD (UTC)
 /tasks [STATE] list tasks; /task TASK_ID details
 /pause /resume /cancel /retry /archive TASK_ID
 /clean TASK_ID [TASK_ID...] remove staging for failed or cancelled tasks
+/clean_all Preview and clear idle staging (owner only)
 /refuse TASK_ID — keep this task staged and exclude it from Archive all (owner only).
 /archive_all — request archiving for eligible staged tasks (owner only).
 /queue /status /storage /flush /node /language`,
@@ -191,7 +192,7 @@ Dates may also be YYYY-MM-DD (UTC)
 		"archive_undo":          "Undo approval",
 		"archive_undo_timer":    "Archiving starts in %d s",
 		"archive_undo_done":     "Approval undone. Staged files retained.",
-		"archive_run_cancelled": "Archive cancelled · staging retained. Retry this batch in Storage or use /archive_all for all batches.",
+		"archive_run_cancelled": "Archive cancelled. %d files verified, %d stopped. Staging retained. Restore in Storage.",
 		"archive_cancel_notice": "Cancellation requested; remaining files will not be archived.",
 		"archive_run_ready":     "Approved · waiting to write",
 		"archive_run_finishing": "Files verified · finalizing tasks",
@@ -268,6 +269,13 @@ Dates may also be YYYY-MM-DD (UTC)
 		"button_refuse":    "Refuse archive",
 		"button_archive":   "Archive now",
 		"button_clean":     "Clean staging",
+		"clear_all":        "Clear all staging",
+		"clear_preview":    "Permanently delete staged files for all users? %d tasks, %d files, %s. Skipped: %d. Includes waiting, refused and cancelled tasks. Active transfers, approved batches and archive destinations are protected. Expires in 2 min.",
+		"clear_yes":        "Delete staged files",
+		"clear_empty":      "Nothing to clear. Skipped: %d.",
+		"clear_abort":      "Cleanup cancelled. No files deleted.",
+		"clear_expired":    "Preview unavailable. Run /clean_all again.",
+		"clear_skip":       " · Skipped or failed: %d",
 	},
 	LangHans: {
 		"help": `TeleVault · 发送消息链接，每行一个，最多 10 条。主账号可直接转发文件。
@@ -277,8 +285,9 @@ Dates may also be YYYY-MM-DD (UTC)
 /tasks [状态] 任务列表；/task 任务ID 详情
 /pause /resume /cancel /retry /archive 任务ID
 /clean 任务ID [任务ID...] 清理失败或取消任务的暂存文件
+/clean_all 预览并清空全部空闲暂存文件（仅主人）
 /refuse 任务ID 拒绝归档，保留暂存文件（仅主人）
-/archive_all 全部归档，跳过单独拒绝的任务（仅主人）
+/archive_all 全部归档，跳过已取消或拒绝的任务（仅主人）
 /queue /status /storage /flush /node /language`,
 
 		"archive_batch_title":   "归档到 %s？",
@@ -298,7 +307,7 @@ Dates may also be YYYY-MM-DD (UTC)
 		"archive_undo":          "撤销批准",
 		"archive_undo_timer":    "将在 %d 秒后开始归档",
 		"archive_undo_done":     "已撤销本次批准，暂存文件已保留。",
-		"archive_run_cancelled": "本批次归档已取消 · 暂存文件保留。可在网页重试本批次，或使用 /archive_all 重新申请全部归档。",
+		"archive_run_cancelled": "本批次归档已取消。已验证 %d 个文件，停止 %d 个。暂存保留，可在存储页恢复。",
 		"archive_cancel_notice": "已请求取消，剩余文件不会继续归档。",
 		"archive_run_ready":     "已确认，等待写入",
 		"archive_run_finishing": "文件已验证，正在完成任务",
@@ -375,6 +384,13 @@ Dates may also be YYYY-MM-DD (UTC)
 		"button_refuse":    "拒绝归档",
 		"button_archive":   "立即归档",
 		"button_clean":     "清理暂存",
+		"clear_all":        "清空全部暂存",
+		"clear_preview":    "确认永久删除所有用户的暂存文件？共 %d 个任务、%d 个文件，合计 %s，跳过 %d 个任务。包含待确认、已拒绝和已取消的任务。正在传输、已批准的批次和归档目标不受影响。两分钟内有效。",
+		"clear_yes":        "确认删除暂存文件",
+		"clear_empty":      "没有可清理的文件，跳过 %d 个任务。",
+		"clear_abort":      "已取消清理，未删除文件。",
+		"clear_expired":    "预览已失效，请重新发送 /clean_all。",
+		"clear_skip":       " · 跳过或失败 %d 个任务",
 	},
 	LangHant: {
 		"help": `TeleVault · 傳送訊息連結，每行一個，最多 10 條。主帳號可直接轉送檔案。
@@ -384,8 +400,9 @@ Dates may also be YYYY-MM-DD (UTC)
 /tasks [狀態] 任務列表；/task 任務ID 詳情
 /pause /resume /cancel /retry /archive 任務ID
 /clean 任務ID [任務ID...] 清理失敗或取消任務的暫存檔案
+/clean_all 預覽並清空全部閒置暫存檔案（僅擁有者）
 /refuse 任務ID 拒絕歸檔，保留暫存檔案（僅擁有者）
-/archive_all 全部歸檔，跳過單獨拒絕的任務（僅擁有者）
+/archive_all 全部歸檔，跳過已取消或拒絕的任務（僅擁有者）
 /queue /status /storage /flush /node /language`,
 
 		"archive_batch_title":   "歸檔到 %s？",
@@ -405,7 +422,7 @@ Dates may also be YYYY-MM-DD (UTC)
 		"archive_undo":          "撤銷批准",
 		"archive_undo_timer":    "將在 %d 秒後開始歸檔",
 		"archive_undo_done":     "已撤銷本次批准，暫存檔案已保留。",
-		"archive_run_cancelled": "本批次歸檔已取消 · 暫存檔案保留。可在網頁重試本批次，或使用 /archive_all 重新申請全部歸檔。",
+		"archive_run_cancelled": "本批次歸檔已取消。已驗證 %d 個檔案，停止 %d 個。暫存保留，可在儲存頁恢復。",
 		"archive_cancel_notice": "已請求取消，剩餘檔案不會繼續歸檔。",
 		"archive_run_ready":     "已確認，等待寫入",
 		"archive_run_finishing": "檔案已驗證，正在完成任務",
@@ -482,6 +499,13 @@ Dates may also be YYYY-MM-DD (UTC)
 		"button_refuse":    "拒絕歸檔",
 		"button_archive":   "立即歸檔",
 		"button_clean":     "清理暫存",
+		"clear_all":        "清空全部暫存",
+		"clear_preview":    "確認永久刪除所有使用者的暫存檔案？共 %d 個任務、%d 個檔案，合計 %s，跳過 %d 個任務。包含待確認、已拒絕和已取消的任務。正在傳輸、已批准的批次和歸檔目標不受影響。兩分鐘內有效。",
+		"clear_yes":        "確認刪除暫存檔案",
+		"clear_empty":      "沒有可清理的檔案，跳過 %d 個任務。",
+		"clear_abort":      "已取消清理，未刪除檔案。",
+		"clear_expired":    "預覽已失效，請重新傳送 /clean_all。",
+		"clear_skip":       " · 跳過或失敗 %d 個任務",
 	},
 }
 
