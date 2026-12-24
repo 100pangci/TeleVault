@@ -109,6 +109,7 @@ func TestBrowserStorageServer(t *testing.T) {
 	t.Setenv("TV_DATA", t.TempDir())
 	m := &management{base: defaults(""), ctx: t.Context()}
 	must(t, m.initAuth())
+	m.base.Stage = t.TempDir()
 	must(t, m.load())
 	// Model an already-configured installation for daily management captures.
 	m.state.Current.Step = 10
@@ -134,6 +135,11 @@ func TestBrowserStorageServer(t *testing.T) {
 	for _, item := range []struct{ name, target, state string }{{"clip.mp4", "media", "STAGED"}, {"photo.jpg", "media", "WAITING_FOR_VOLUME"}, {"album.zip", "bulk", "ARCHIVING"}, {"document.pdf", "bulk", "COMPLETED"}, {strings.Repeat("long-file-", 20) + ".mkv", "bulk", "COMPLETED"}} {
 		j, e := s.q.add(9, item.target, Source{Peer: item.name}, false)
 		must(t, e)
+		if item.name == "clip.mp4" {
+			dir := filepath.Join(s.Stage, j.ID)
+			must(t, os.MkdirAll(dir, 0700))
+			must(t, os.WriteFile(filepath.Join(dir, item.name), make([]byte, 1<<20), 0600))
+		}
 		_, e = s.q.Exec(`UPDATE jobs SET state=?,error=? WHERE id=?`, item.state, map[string]string{"photo.jpg": "confirm"}[item.name], j.ID)
 		must(t, e)
 		_, e = s.q.Exec(`INSERT INTO files(job,name,sha,size,receipt) VALUES(?,?,?,1048576,NULLIF(?,''))`, j.ID, item.name, strings.Repeat("a", 64), map[string]string{"COMPLETED": "done"}[item.state])

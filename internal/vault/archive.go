@@ -410,7 +410,7 @@ func (s *service) commitFile(ctx context.Context, r storage.Request) error {
 	// An already claimed job may have been put on hold by another process.
 	var held bool
 	if e = s.q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM archive_holds WHERE job=?)
-		OR EXISTS(SELECT 1 FROM jobs WHERE id=? AND error='archive_refused')`, r.Task, r.Task).Scan(&held); e != nil {
+		OR EXISTS(SELECT 1 FROM jobs WHERE id=? AND (error='archive_refused' OR state='CANCELLED'))`, r.Task, r.Task).Scan(&held); e != nil {
 		return e
 	}
 	if held {
