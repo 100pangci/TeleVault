@@ -28,6 +28,19 @@ bash tests/smoke/podman.sh televault:check
 - `TDL_TEST_BINARY=/absolute/path/to/tdl go test -count=1 -run TestOfficialCLI ./internal/vault` checks the [tdl 0.20.4-televault.4](https://github.com/100pangci/tdl/tree/v0.20.4-televault.4) CLI contract. `scripts/ci-webapi.sh` checks [v2rayN WebAPI 8.0.6](https://github.com/2dust/v2rayN) with a synthetic subscription, verifies the running build identity and checks that the Core and proxy listener recover after changing an active subscription endpoint. Neither is a live Telegram download.
 - Build both Linux platforms using Buildx and check the published manifest before release. Validate the [deployment examples](deployment.md) on a fresh machine, without existing volumes, configuration or external executables. 发布前核对两个架构的清单和镜像内许可证、对应源码与可执行文件。
 
+## Archive and staging regression checks / 归档与暂存回归
+
+After the web build and Chromium installation above, run these checks from the repository root. / 完成上面的前端构建和 Chromium 安装后，在仓库根目录执行以下检查。
+
+```sh
+go test -count=1 -run 'Test(StageClear|CancelledRun|TaskRefusal|OwnerTaskRefusal|ArchiveDelivery|ArchiveUndo|WebApprovalUndo|TelegramUndo|ClosedWebApproval|WebRenderCanRescue|UndoBeforeWeb)' ./internal/vault
+(cd web && npm test -- storage.spec.ts)
+```
+
+- Verify refusal survives bulk retry and restart. Confirm the owner cannot refuse another user's task through the Bot. / 拒绝单项后重试与重启仍应跳过。主账号通过 Bot 只能拒绝自己的任务。
+- Check the shared undo deadline, failed delivery and late task cards. / 检查隐藏按钮、网页提前关闭、两端送达超时和取消后迟到的任务卡片。
+- Confirm only the original preview once. Validate changed files, active transfers and approved runs remain untouched. / 同一预览只能在原入口确认一次。确认后检查预览期间变动的文件、传输中任务和已批准批次均保留。
+
 ## Live checks / 实机验收
 
 1. Run `bash tests/smoke/live.sh` against the rootless Podman installation with SELinux enforcing. Verify the only application network is internal. Stop the proxy in a disposable deployment: Bot and downloads must go offline, without a direct fallback. Restore the proxy and verify the queue resumes. 验证代理中断时不会直连。

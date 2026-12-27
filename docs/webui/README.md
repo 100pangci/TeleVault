@@ -53,6 +53,18 @@ service, or additional UI framework is needed.
   copyable build information, project links, Docker Hub image tags and locally embedded WebUI
   license notices. It is not a setup step.
 
+## Archive controls
+
+| Goal | Where to act | Result |
+| --- | --- | --- |
+| Keep one staged task out of the archive | Tasks → expand the task → **Refuse archive** | **Archive all** skips it until an explicit **Archive now**. |
+| Withdraw a mount approval | Storage → **Undo approval** | WebUI and Telegram share a five-second window. A hidden WebUI button cannot start it. If neither channel is ready within 30 seconds, the approval expires. |
+| Stop an approved run after that window | Storage → **Cancel archive batch** | Only unfinished tasks in that batch are held. Use the waiting filter to find them or retry the batch in Storage. |
+| Discard idle staged files | Tasks → **Clear all staging** | The preview covers every user and page, regardless of the current filter. Review the totals and skipped tasks before confirming permanent removal. |
+
+See [storage and recovery](../storage.md) for delivery, retry and cleanup rules.
+The browser cases live in [storage.spec.ts](../../web/storage.spec.ts).
+
 ## Persistent observability
 
 Lifetime totals use the existing `files` table, including cleaned records:
