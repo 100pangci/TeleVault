@@ -79,6 +79,10 @@ Stop writers, back up the entire data and staging trees, existing archive, recei
 
 ## Clear staging / 清空暂存
 
-Use **Clear all staging** in WebUI Tasks or the owner's Telegram `/storage` menu (shortcut `/clean_all`). The preview covers all users and pages. Confirm within two minutes to permanently remove the listed idle staging files, including held, refused and pending downloads. Active transfers and approved batches are skipped. Completed archives retain their receipts and use the existing verified staging cleanup. Changed files, links and untracked directories are excluded. Submit the source again to download a discarded file.
+Use **Clear all staging** in WebUI Tasks or the owner's Telegram `/storage` menu (shortcut `/clean_all`). The preview covers all users and pages. Confirm within two minutes to permanently remove the listed idle staging files, including held or refused jobs and files waiting for archive approval. A history request still in `CONFIRM` has yet to be released for download and is excluded. Active transfers and approved batches are skipped. Completed archives retain their receipts and use the existing verified staging cleanup. Changed files, links and untracked directories are excluded. Submit the source again to download a discarded file.
 
-在网页「下载任务」或 Telegram 主账号的 `/storage` 中点「清空全部暂存」，也可发 `/clean_all`。预览覆盖所有用户和分页。两分钟内确认后永久删除预览中的空闲暂存文件，包括已取消、已拒绝和等待确认的任务。跳过正在传输、已批准、预览后发生变化的任务，以及符号链接和未知目录。已归档文件及回执保留，已完成任务的暂存仍由原有校验流程清理。清空后如需重新下载，请重新提交链接。
+在网页「下载任务」或 Telegram 主账号的 `/storage` 中点「清空全部暂存」，也可发 `/clean_all`。预览覆盖所有用户和分页。两分钟内确认后永久删除预览中的空闲暂存文件，包括已取消、已拒绝和等待归档确认的任务。尚未确认下载的历史请求（`CONFIRM`）不参与清理。跳过正在传输、已批准、预览后发生变化的任务，以及符号链接和未知目录。已归档文件及回执保留，已完成任务的暂存仍由原有校验流程清理。清空后如需重新下载，请重新提交链接。
+
+Each interface keeps one preview. Opening another preview in the same interface replaces the first. Confirm or cancel in the original interface. Either action consumes the preview. After expiry or a service restart, preview again. The final counts reflect what was actually removed.
+
+网页和 Telegram 各保留一份预览。同一入口重新预览会使上一份失效，确认和取消都会消耗这份预览。请在原入口操作，超时或服务重启后重新预览。确认时会复查任务和文件，最终清理数量以结果提示为准。
